@@ -252,11 +252,11 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   return (
     <dialog ref={dialogRef} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }} className="modal-dialog">
       <div
-        className="panel w-full max-w-lg overflow-auto rounded-b-none rounded-t-2xl sm:rounded-2xl"
+        className="panel modal-surface w-full max-w-lg overflow-auto rounded-b-none rounded-t-2xl sm:rounded-2xl"
         style={{ maxHeight: "calc(90dvh - env(safe-area-inset-bottom, 0px))", paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
 
       >
-        <div className="sticky top-0 mb-3 flex items-center justify-between gap-3 bg-(--panel) px-4 pt-4">
+        <div className="sticky top-0 mb-3 flex items-center justify-between gap-3 bg-(--panel-strong) px-4 pt-4">
           <h2 id={titleId} className="text-lg font-black text-white">{title}</h2>
           <button type="button" onClick={onClose} className="rounded-md p-1 text-(--muted) hover:bg-white/[0.08] hover:text-white" aria-label="Cerrar">
             <X size={18} />

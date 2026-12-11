@@ -8,7 +8,7 @@
     "dev:doctor": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/node-doctor.ps1",
     "dev:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop-node-dev.ps1",
     "dev:stop:dry": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop-node-dev.ps1 -DryRun",
-    "test": "tsx --test src/lib/public-views.test.ts src/lib/session-secret.test.ts src/lib/dashboard-match-time.test.ts src/lib/sifup-projection.test.ts src/lib/parser.test.ts src/lib/standings.test.ts src/lib/roster.test.ts src/lib/sifup-service.test.mjs src/lib/court-payments.test.ts src/lib/payment-receipt.test.ts src/lib/matches-overview.test.ts src/lib/club-cash.test.ts src/components/admin/SifupWorkspace.test.mjs",
+    "test": "tsx --test src/lib/match-detail-ux.test.ts src/lib/public-views.test.ts src/lib/session-secret.test.ts src/lib/dashboard-match-time.test.ts src/lib/sifup-projection.test.ts src/lib/parser.test.ts src/lib/standings.test.ts src/lib/roster.test.ts src/lib/sifup-service.test.mjs src/lib/court-payments.test.ts src/lib/payment-receipt.test.ts src/lib/matches-overview.test.ts src/lib/club-cash.test.ts src/components/admin/SifupWorkspace.test.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

@@ -23,6 +23,32 @@ vm.runInThisContext(`(function(require,module,exports){${compiled}\n})`)((name) 
 }, loaded, loaded.exports);
 const { NewMatchTeamSuggestion } = loaded.exports;
 
+test('shared modal uses an opaque surface and sticky header without changing the backdrop', () => {
+  const modal = source.slice(source.indexOf('export function Modal('), source.indexOf('export function NewMatchTeamSuggestion'));
+  const css = fs.readFileSync(new URL('../../app/admin-theme.css', import.meta.url), 'utf8');
+  assert.match(modal, /className="panel modal-surface [^"]*overflow-auto/);
+  assert.match(modal, /className="sticky [^"]*bg-\(--panel-strong\)/);
+  assert.match(modal, /aria-labelledby=/);
+  assert.match(css, /--panel-strong:\s*#[\da-f]{6}\s*;/i);
+  assert.match(css, /\.modal-surface\s*\{\s*background:\s*var\(--panel-strong\)/);
+  assert.match(css, /\.modal-dialog::backdrop\s*\{\s*background:\s*rgba\(0,\s*0,\s*0,\s*0\.6\)/);
+});
+
+test('mobile roster keeps attendance and management together without a sticky overlay', () => {
+  const view = fs.readFileSync(new URL('./MatchDetailView.tsx', import.meta.url), 'utf8');
+  const roster = view.slice(view.indexOf('function AttendanceStatusButtonGroup'), view.indexOf('function AddPlayerModal'));
+  const row = roster.slice(roster.indexOf('function UnifiedRosterRow'), roster.indexOf('function UnifiedMatchRoster'));
+  assert.match(row, /flex flex-wrap items-center border-b/);
+  assert.match(row, /md:table-row/);
+  assert.doesNotMatch(row, /sticky left-0/);
+  assert.match(row, /block w-full min-w-0 break-words/);
+  assert.match(row, /onSelect=\{onSetStatus\}/);
+  assert.match(row, /onClick=\{onOpenDetails\}/);
+  assert.match(roster, /block w-full text-sm md:table md:min-w-\[720px\]/);
+  assert.doesNotMatch(roster, /roster-scroll-hint/);
+  for (const status of ['waitlist', 'confirmed', 'out', 'maybe']) assert.match(roster, new RegExp(`onSelect\\("${status}"\\)`));
+});
+
 function fixture(keepers = []) {
   const players = Array.from({ length: 14 }, (_, i) => ({
     id: `player-${i}`, name: `Jugador ${i + 1}`, nickname: '', isGoalkeeper: keepers.includes(i),

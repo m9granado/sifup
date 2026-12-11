@@ -8,6 +8,7 @@ import { useIsAdmin } from "./AuthMode";
 import { AdminOnlyNotice, Button, Card, CopyBlock, Input, Modal, PageTitle, PaymentBadge, RoyalTeamRoster, Stat, royalTeamRankingTotal, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
 import { clearMatchFinalStandingAction, closeMatchRosterAction, finishMatchGameAction, saveMatchAction, saveMatchDetailAction, savePlayerAction, setMatchFinalStandingAction, startMatchGameAction, updateMatchAction, updateMatchGameScoreAction } from "@/app/actions";
 import { matchStatusLabels } from "@/lib/matches-overview";
+import { waitlistCapacityLabel } from "@/lib/match-detail-ux";
 import { monthKey, weekLabel } from "@/lib/sifup-date";
 import { LOSS_POINTS, MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_DEFAULT_COLORS, PER_MATCH_AMOUNT, ROYAL_GAME_TIME_LIMIT_MIN, ROYAL_GOAL_DIFF_TO_WIN, TEAM_NAME, WIN_POINTS, squadTargetFor } from "@/lib/sifup-constants";
 import { applyBalancedRoyalTeams, buildStandingsMap, rankingMatches, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
@@ -59,9 +60,11 @@ type UnansweredPlayerItem = {
 
 function AttendanceStatusButtonGroup({
   currentStatus,
+  name,
   onSelect,
 }: {
   currentStatus?: string;
+  name: string;
   onSelect: (status: AttendanceStatus) => void;
 }) {
   const isWaitlist = currentStatus === "waitlist" || currentStatus === "galleta" || currentStatus === "banca";
@@ -70,7 +73,7 @@ function AttendanceStatusButtonGroup({
   const isMaybe = currentStatus === "maybe";
 
   return (
-    <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-black/40 p-1 shadow-inner">
+    <div role="group" aria-label={`Asistencia de ${name}`} className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-black/40 p-1 shadow-inner md:flex-nowrap">
       <button
         type="button"
         onClick={(e) => {
@@ -84,6 +87,7 @@ function AttendanceStatusButtonGroup({
             : "border border-white/10 bg-white/[0.04] text-(--gold) hover:bg-(--gold)/20 hover:border-(--gold)/40"
         }`}
         title="Abierto / en espera / galleta"
+        aria-pressed={isWaitlist}
       >
         Abierto
       </button>
@@ -100,6 +104,7 @@ function AttendanceStatusButtonGroup({
             : "border border-white/10 bg-white/[0.04] text-(--green) hover:bg-(--green)/20 hover:border-(--green)/40"
         }`}
         title="Sí voy (confirmar asistencia)"
+        aria-pressed={isConfirmed}
       >
         Sí voy
       </button>
@@ -116,6 +121,7 @@ function AttendanceStatusButtonGroup({
             : "border border-white/10 bg-white/[0.04] text-(--red) hover:bg-(--red)/20 hover:border-(--red)/40"
         }`}
         title="No voy (baja)"
+        aria-pressed={isOut}
       >
         No voy
       </button>
@@ -132,6 +138,7 @@ function AttendanceStatusButtonGroup({
             : "border border-white/10 bg-white/[0.04] text-amber-300 hover:bg-amber-400/20 hover:border-amber-400/40"
         }`}
         title="Sin respuesta"
+        aria-pressed={isMaybe}
       >
         Sin resp.
       </button>
@@ -177,11 +184,11 @@ function UnifiedRosterRow({
   const isOut = currentStatus === "out";
 
   return (
-    <tr className={`border-b border-(--border) last:border-0 hover:bg-white/[0.04] transition ${isOut ? "opacity-75" : ""}`}>
-      <td className="px-3 py-2.5 text-center text-xs font-bold text-(--muted)">
+    <tr className={`flex flex-wrap items-center border-b border-(--border) px-3 py-2 last:border-0 hover:bg-white/[0.04] transition md:table-row md:p-0 ${isOut ? "opacity-75" : ""}`}>
+      <td className="hidden px-3 py-2.5 text-center text-xs font-bold text-(--muted) md:table-cell">
         {order}
       </td>
-      <td className="px-3 py-2.5 font-bold text-white">
+      <td className="block w-full min-w-0 break-words py-1 font-bold text-white md:table-cell md:w-auto md:px-3 md:py-2.5">
         <div className="flex items-center gap-1.5 flex-wrap">
           {player ? (
             <Link
@@ -213,47 +220,49 @@ function UnifiedRosterRow({
           )}
         </div>
       </td>
-      <td className="px-3 py-2.5 text-center text-xs font-bold text-(--muted)">
+      <td className="block py-1 pr-3 text-xs font-bold text-(--muted) md:table-cell md:px-3 md:py-2.5 md:text-center">
         {standing ? `#${standing.rank} · ${standing.played} PJ` : "Sin ranking"}
       </td>
-      <td className={`px-3 py-2.5 text-center font-black ${isOut ? "text-(--muted)" : "text-(--gold)"}`}>
+      <td className={`block py-1 pr-3 font-black md:table-cell md:px-3 md:py-2.5 md:text-center ${isOut ? "text-(--muted)" : "text-(--gold)"}`}><span className="md:hidden">Pts: </span>
         {standing?.points ?? "—"}
       </td>
-      <td className={`px-3 py-2.5 text-center font-bold ${isOut ? "text-(--muted)" : "text-white"}`}>
+      <td className={`block py-1 pr-3 font-bold md:table-cell md:px-3 md:py-2.5 md:text-center ${isOut ? "text-(--muted)" : "text-white"}`}><span className="md:hidden">PJ: </span>
         {standing?.played ?? "—"}
       </td>
-      <td className={`px-3 py-2.5 text-center font-bold ${isOut ? "text-(--muted)" : "text-(--green)"}`}>
+      <td className={`block py-1 pr-3 font-bold md:table-cell md:px-3 md:py-2.5 md:text-center ${isOut ? "text-(--muted)" : "text-(--green)"}`}><span className="md:hidden">G: </span>
         {standing?.wins ?? "—"}
       </td>
-      <td className="px-3 py-2.5 text-center font-bold text-(--muted)">
+      <td className="block py-1 pr-3 font-bold text-(--muted) md:table-cell md:px-3 md:py-2.5 md:text-center"><span className="md:hidden">E: </span>
         {standing?.draws ?? "—"}
       </td>
-      <td className={`px-3 py-2.5 text-center font-bold ${isOut ? "text-(--muted)" : "text-(--red)"}`}>
+      <td className={`block py-1 pr-3 font-bold md:table-cell md:px-3 md:py-2.5 md:text-center ${isOut ? "text-(--muted)" : "text-(--red)"}`}><span className="md:hidden">P: </span>
         {standing?.losses ?? "—"}
       </td>
       {teamsAssigned ? (
-        <td className={`px-3 py-2.5 text-center text-xs font-bold ${team === "A" ? "text-(--red)" : team === "B" ? "text-(--gold)" : "text-(--muted)"}`}>
+        <td className={`block py-1 pr-3 text-xs font-bold md:table-cell md:px-3 md:py-2.5 md:text-center ${team === "A" ? "text-(--red)" : team === "B" ? "text-(--gold)" : "text-(--muted)"}`}><span className="md:hidden">Equipo: </span>
           {team === "A" ? "Rojo" : team === "B" ? "Amarillo" : "—"}
         </td>
       ) : null}
       {isAdmin ? (
-        <td className="px-3 py-2.5 text-center">
+        <td className="block w-full py-1 text-left md:table-cell md:w-auto md:px-3 md:py-2.5 md:text-center">
           {onSetStatus ? (
             <AttendanceStatusButtonGroup
               currentStatus={currentStatus}
+              name={name}
               onSelect={onSetStatus}
             />
           ) : null}
         </td>
       ) : null}
       {isAdmin ? (
-        <td className="px-3 py-2.5 text-center">
-          <div className="flex items-center justify-center gap-1">
+        <td className="block w-full py-1 text-left md:table-cell md:w-auto md:px-3 md:py-2.5 md:text-center">
+          <div className="flex flex-wrap items-center gap-1 md:justify-center">
             {onOpenDetails ? (
               <button
                 type="button"
                 onClick={onOpenDetails}
-                className="rounded-md p-1.5 text-(--muted) hover:bg-white/[0.14] transition cursor-pointer"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md p-1.5 text-(--muted) hover:bg-white/[0.14] transition cursor-pointer md:min-h-0 md:min-w-0"
+                aria-label={`Editar ${name}`}
                 title={`Editar ${name}`}
               >
                 <Pencil size={15} />
@@ -264,7 +273,8 @@ function UnifiedRosterRow({
                 href={whatsappUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-md p-1.5 text-(--green) hover:bg-(--green)/15 transition"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md p-1.5 text-(--green) hover:bg-(--green)/15 transition md:min-h-0 md:min-w-0"
+                aria-label={`WhatsApp ${name}`}
                 title={`WhatsApp ${name}`}
               >
                 <MessageCircle size={15} />
@@ -274,7 +284,8 @@ function UnifiedRosterRow({
               <button
                 type="button"
                 onClick={onAssociate}
-                className="rounded-md p-1.5 text-(--cyan) hover:bg-(--cyan)/15 transition"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md p-1.5 text-(--cyan) hover:bg-(--cyan)/15 transition md:min-h-0 md:min-w-0"
+                aria-label={`Asociar ${name} a jugador existente`}
                 title="Asociar a jugador existente"
               >
                 <UserPlus size={15} />
@@ -284,7 +295,8 @@ function UnifiedRosterRow({
               <button
                 type="button"
                 onClick={onRemove}
-                className="rounded-md p-1.5 text-(--red) hover:bg-(--red)/15 transition"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md p-1.5 text-(--red) hover:bg-(--red)/15 transition md:min-h-0 md:min-w-0"
+                aria-label={`Quitar a ${name} del partido`}
                 title={`Quitar a ${name} del partido`}
               >
                 <UserMinus size={15} />
@@ -394,7 +406,7 @@ function UnifiedMatchRoster({
 
   const confirmedCount = confirmedRows.length;
   const missing = Math.max(squadTarget - confirmedCount, 0);
-  const openSlots = Math.max(squadTarget - confirmedCount, 0);
+
 
   const sortedConfirmed = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -619,7 +631,7 @@ function UnifiedMatchRoster({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[180px]">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-(--muted)" />
             <input
@@ -641,18 +653,17 @@ function UnifiedMatchRoster({
       </div>
 
       {/* Tabla Unificada */}
-      <p id="roster-scroll-hint" className="text-sm text-(--muted) md:hidden">Desliza horizontalmente para ver todas las columnas y acciones.</p>
-      <div className="overflow-x-auto rounded-lg border border-(--border)" role="region" aria-label="Tabla del plantel" aria-describedby="roster-scroll-hint" tabIndex={0}>
-        <table className="w-full min-w-[720px] text-sm">
-          <thead className="border-b border-(--border) bg-white/[0.04] text-[10px] font-black uppercase tracking-wide text-(--muted)">
-            <tr>
+      <div className="overflow-x-auto rounded-lg border border-(--border)" role="region" aria-label="Tabla del plantel" tabIndex={0}>
+        <table className="block w-full text-sm md:table md:min-w-[720px]">
+          <thead className="block border-b border-(--border) bg-white/[0.04] text-[10px] font-black uppercase tracking-wide text-(--muted) md:table-header-group">
+            <tr className="flex flex-wrap md:table-row">
               {columns.map((column) => {
                 const active = sort.key === column.key;
                 return (
                   <th
                     key={column.key}
                     aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
-                    className={`px-3 py-2 ${column.className ?? ""}`}
+                    className={`px-3 py-2 ${column.key === "order" ? "hidden md:table-cell" : ""} ${column.className ?? ""}`}
                   >
                     <button type="button" onClick={() => toggleSort(column.key)} className="inline-flex items-center gap-1 hover:text-white">
                       {column.label}
@@ -673,17 +684,17 @@ function UnifiedMatchRoster({
                   </button>
                 </th>
               ) : null}
-              {isAdmin ? <th className="px-3 py-2 text-center">Estado</th> : null}
-              {isAdmin ? <th className="px-3 py-2 text-center">Gestion</th> : null}
+              {isAdmin ? <th className="hidden px-3 py-2 text-center md:table-cell">Estado</th> : null}
+              {isAdmin ? <th className="hidden px-3 py-2 text-center md:table-cell">Gestion</th> : null}
             </tr>
           </thead>
-          <tbody>
+          <tbody className="block md:table-row-group">
             {/* 1. SECCION: 1) Confirmado */}
             {showConfirmed ? (
               <>
                 {tab === "all" ? (
-                  <tr className="border-b border-(--border) bg-(--green)/10">
-                    <td colSpan={totalCols} className="px-3 py-1.5">
+                  <tr className="block border-b border-(--border) bg-(--green)/10 md:table-row">
+                    <td colSpan={totalCols} className="block px-3 py-1.5 md:table-cell">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide text-(--green)">
                           <span>1) Confirmado ({sortedConfirmed.length} / {squadTarget})</span>
@@ -741,13 +752,13 @@ function UnifiedMatchRoster({
             {showWaitlist ? (
               <>
                 {tab === "all" ? (
-                  <tr className="border-b border-(--border) bg-(--gold)/10">
-                    <td colSpan={totalCols} className="px-3 py-1.5">
+                  <tr className="block border-b border-(--border) bg-(--gold)/10 md:table-row">
+                    <td colSpan={totalCols} className="block px-3 py-1.5 md:table-cell">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide text-(--gold)">
                           <span>2) En espera ({sortedWaitlist.length})</span>
                           <span className="text-[11px] font-semibold text-(--muted)">
-                            · {openSlots > 0 ? `${Math.min(openSlots, sortedWaitlist.length)} completa${Math.min(openSlots, sortedWaitlist.length) === 1 ? "" : "n"} el cupo de ${squadTarget}` : "respaldo si alguien se cae"}
+                            · {waitlistCapacityLabel(confirmedCount, waitlistRows.length, squadTarget)}
                           </span>
                         </div>
                       </div>
@@ -799,8 +810,8 @@ function UnifiedMatchRoster({
             {showOut ? (
               <>
                 {tab === "all" ? (
-                  <tr className="border-b border-(--border) bg-(--red)/10">
-                    <td colSpan={totalCols} className="px-3 py-1.5">
+                  <tr className="block border-b border-(--border) bg-(--red)/10 md:table-row">
+                    <td colSpan={totalCols} className="block px-3 py-1.5 md:table-cell">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide text-(--red)">
                           <span>3) No pueden ({sortedOut.length})</span>
@@ -855,8 +866,8 @@ function UnifiedMatchRoster({
             {showUnanswered ? (
               <>
                 {tab === "all" ? (
-                  <tr className="border-b border-(--border) bg-amber-500/10">
-                    <td colSpan={totalCols} className="px-3 py-1.5">
+                  <tr className="block border-b border-(--border) bg-amber-500/10 md:table-row">
+                    <td colSpan={totalCols} className="block px-3 py-1.5 md:table-cell">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide text-amber-400">
                           {search.trim() ? <span>4) Sin respuesta ({sortedUnanswered.length}) · resultados de búsqueda</span> : <button type="button" aria-expanded={unansweredExpanded} onClick={() => setUnansweredExpanded(!unansweredExpanded)} className="rounded py-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-(--green)">4) Sin respuesta ({sortedUnanswered.length}) · {unansweredExpanded ? "Ocultar" : "Mostrar"}</button>}
@@ -1356,7 +1367,7 @@ function MatchHero({
 
   return (
     <section className="overflow-hidden rounded-xl border border-(--border) bg-(--panel) shadow-(--shadow)">
-      <div className="relative overflow-hidden border-b border-(--border) p-5 sm:p-6">
+      <div className="relative overflow-hidden border-b border-(--border) p-4 sm:p-6">
         <div className="absolute inset-0 bg-[url('/brand/sifup-keyvisual-v1.png')] bg-cover bg-center opacity-20" aria-hidden="true" />
         <div className="absolute inset-0 bg-gradient-to-r from-(--bg-deep) via-(--bg-deep)/90 to-(--bg-deep)/55" aria-hidden="true" />
         <div className="relative">
@@ -1366,8 +1377,8 @@ function MatchHero({
                 <span>SIFUP</span>
                 <strong>{upcoming ? "Partido por jugar" : resultPending ? "Resultado pendiente" : "Resultado cerrado"}</strong>
               </div>
-              <h1 className="max-w-3xl text-4xl font-black uppercase leading-none text-white sm:text-6xl">{upcoming ? matchCountdownLabel(match) : (match.weekLabel || match.date)}</h1>
-              <div className="mt-4 flex flex-wrap gap-3 text-sm font-bold">
+              <h1 className="max-w-3xl text-2xl font-black uppercase leading-none text-white sm:text-6xl">{upcoming ? matchCountdownLabel(match) : (match.weekLabel || match.date)}</h1>
+              <div className="mt-3 flex flex-wrap gap-2 text-sm font-bold sm:mt-4 sm:gap-3">
                 <p className="flex items-center gap-2 text-white">
                   <CalendarDays size={16} className="text-(--cyan)" />
                   <span>{match.date} · {match.time}</span>
@@ -1397,14 +1408,15 @@ function MatchHero({
                 </Link>
               ) : null}
               {isAdmin ? <Button variant="secondary" onClick={onEdit}><Pencil size={16} />Editar partido</Button> : null}
-              {isAdmin ? <Button onClick={onSave} disabled={isPending}><Save size={16} />Guardar</Button> : null}
+              {isAdmin ? <Button onClick={onSave} disabled={isPending}><Save size={16} />Guardar plantel</Button> : null}
             </div>
           </div>
+          {isAdmin ? <p className="mt-2 text-xs text-(--muted)">Los cambios de asistencia se guardan automáticamente. Guardar plantel vuelve a guardar la lista actual.</p> : null}
 
-          <div className="mt-6">
-            <div className={`rounded-lg border p-4 ${missing > 0 ? "border-(--gold)/45 bg-(--gold)/12" : "border-(--green)/45 bg-(--green)/12"}`}>
+          <div className="mt-4 sm:mt-6">
+            <div className={`rounded-lg border p-3 sm:p-4 ${missing > 0 ? "border-(--gold)/45 bg-(--gold)/12" : "border-(--green)/45 bg-(--green)/12"}`}>
               <p className="text-[11px] font-black uppercase tracking-wide text-(--muted)">Jugadores confirmados</p>
-              <p className={`mt-2 text-5xl font-black leading-none ${missing > 0 ? "text-(--gold)" : "text-(--green)"}`}>{confirmed}/{squadTarget}</p>
+              <p className={`mt-1 text-3xl font-black leading-none sm:mt-2 sm:text-5xl ${missing > 0 ? "text-(--gold)" : "text-(--green)"}`}>{confirmed}/{squadTarget}</p>
               <p className="mt-1 text-sm font-bold text-(--muted)">{missing > 0 ? `faltan ${missing} jugadores` : "plantel completo"}</p>
             </div>
           </div>
@@ -2272,41 +2284,46 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
       {editingMatch ? (
         <Modal title="Editar partido" onClose={() => setEditingMatch(null)}>
           <div className="space-y-4">
-            <p className="text-sm text-(--muted)">Actualiza la fecha, hora, ubicacion o formato del partido.</p>
+            <p className="text-sm text-(--muted)">Edita los datos del partido aquí. Estos cambios se guardan con el botón de este formulario.</p>
+            {editingMatch.date !== currentMatch.date || editingMatch.time !== currentMatch.time || editingMatch.location !== currentMatch.location || editingMatch.matchFormat !== currentMatch.matchFormat || editingMatch.squadTarget !== squadTarget ? <p role="status" className="text-sm font-bold text-(--gold)">Cambios del partido sin guardar</p> : null}
             <div className="grid gap-3 sm:grid-cols-2">
               <Input label="Fecha" type="date" value={editingMatch.date} onChange={(date) => setEditingMatch({ ...editingMatch, date })} />
               <Input label="Hora" type="time" value={editingMatch.time} onChange={(time) => setEditingMatch({ ...editingMatch, time })} />
             </div>
             <Input label="Ubicacion" value={editingMatch.location} onChange={(location) => setEditingMatch({ ...editingMatch, location })} />
             <div className="space-y-1">
-              <p className="text-sm font-medium text-(--muted)">Cupo de jugadores</p>
+              <p className="text-sm font-medium text-(--muted)">Cupo objetivo del plantel</p>
+              {editingMatch.matchFormat === "rey_de_la_cancha" ? <p className="text-sm text-white">18 jugadores (Rey de la Cancha)</p> : (
               <div className="inline-flex rounded-md border border-(--border) bg-white/[0.04] p-1 text-sm font-bold">
                 {[12, 14].map((target) => (
-                  <button key={target} type="button" onClick={() => setEditingMatch({ ...editingMatch, squadTarget: target as 12 | 14 })} className={`rounded px-3 py-1.5 transition ${editingMatch.squadTarget === target ? "bg-(--green) text-black" : "text-(--muted) hover:text-white"}`}>
+                  <button key={target} type="button" aria-pressed={editingMatch.squadTarget === target} onClick={() => setEditingMatch({ ...editingMatch, squadTarget: target as 12 | 14 })} className={`rounded px-3 py-1.5 transition ${editingMatch.squadTarget === target ? "bg-(--green) text-black" : "text-(--muted) hover:text-white"}`}>
                     {target} jugadores
                   </button>
                 ))}
               </div>
-              <p className="text-xs text-(--muted)">La banca queda acumulada; este cupo solo define cuándo se completa el plantel.</p>
+              )}
+              <p className="text-xs text-(--muted)">El cupo es el objetivo del plantel; la banca queda acumulada. Puede ser distinto del número de jugadores en cancha indicado por el formato.</p>
             </div>
             <div className="space-y-1">
               <p className="text-sm font-medium text-(--muted)">Formato</p>
               <div className="inline-flex flex-wrap rounded-md border border-(--border) bg-white/[0.04] p-1 text-sm font-bold">
                 {([
-                  ["7x7", "7x7 (14)", 14],
-                  ["clasico", "6x6 Clasico (12)", 12],
+                  ["7x7", "7x7", 14],
+                  ["clasico", "6x6 Clásico", 12],
                   ["rey_de_la_cancha", "Rey de la Cancha (3 eq)", 18],
                 ] as const).map(([format, label, defaultTarget]) => (
                   <button
                     key={format}
                     type="button"
-                    onClick={() => setEditingMatch({ ...editingMatch, matchFormat: format, squadTarget: defaultTarget })}
+                    aria-pressed={editingMatch.matchFormat === format}
+                    onClick={() => setEditingMatch({ ...editingMatch, matchFormat: format, squadTarget: editingMatch.matchFormat === format ? editingMatch.squadTarget : defaultTarget })}
                     className={`rounded px-3 py-1.5 transition ${editingMatch.matchFormat === format ? "bg-(--green) text-black" : "text-(--muted) hover:text-white"}`}
                   >
                     {label}
                   </button>
                 ))}
               </div>
+              <p className="text-xs text-(--muted)">El formato describe los equipos. Al cambiarlo se propone un cupo predeterminado, que puedes ajustar para 6x6 o 7x7.</p>
               {editingMatch.matchFormat === "rey_de_la_cancha" && currentMatch.matchFormat !== "rey_de_la_cancha" ? (
                 <p className="text-xs text-(--gold)">Se van a crear 3 equipos nuevos y se va a repartir a los jugadores confirmados por ranking. Podras renombrar los equipos y mover jugadores despues de guardar.</p>
               ) : null}
