@@ -1,4 +1,4 @@
-import { StandingsPage } from "@/components/admin/SifupWorkspace";
+import { StandingsPage } from "@/components/admin/StandingsView";
 import { getSifupData } from "@/lib/repository";
 
 export default async function Page() {

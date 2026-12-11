@@ -1,4 +1,4 @@
-import { PlayersPage } from "@/components/admin/SifupWorkspace";
+import { PlayersPage } from "@/components/admin/PlayersView";
 import { getSifupData } from "@/lib/repository";
 
 export default async function Page() {

@@ -85,7 +85,7 @@ test("monthly funds count advances by fee/match month without moving receipts or
 import { currentMonthKey, todayInSantiago } from "./sifup-date";
 
 test("payments month and cash cutoff share Santiago at the UTC month boundary", () => {
-  const source = readFileSync(new URL("../components/admin/SifupWorkspace.tsx", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../components/admin/PaymentsView.tsx", import.meta.url), "utf8");
   const page = source.split("export function PaymentsPage(")[1].split("function markPaid(")[0];
   assert.match(page, /const cutoff = todayInSantiago\(\)/);
   assert.match(page, /const month = cutoff\.slice\(0, 7\)/);

@@ -1,4 +1,4 @@
-import { PaymentsPage } from "@/components/admin/SifupWorkspace";
+import { PaymentsPage } from "@/components/admin/PaymentsView";
 import { getSifupData } from "@/lib/repository";
 import { requirePermission } from "@/lib/auth";
 

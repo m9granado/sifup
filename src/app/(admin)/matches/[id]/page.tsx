@@ -1,4 +1,4 @@
-import { MatchDetailPage } from "@/components/admin/SifupWorkspace";
+import { MatchDetailPage } from "@/components/admin/MatchDetailView";
 import { getSifupData } from "@/lib/repository";
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {

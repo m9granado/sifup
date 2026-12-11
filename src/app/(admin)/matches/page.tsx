@@ -1,4 +1,4 @@
-import { MatchesPage } from "@/components/admin/SifupWorkspace";
+import { MatchesPage } from "@/components/admin/MatchesView";
 import { getSifupData } from "@/lib/repository";
 
 export default async function Page() {

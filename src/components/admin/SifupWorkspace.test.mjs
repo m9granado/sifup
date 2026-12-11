@@ -9,8 +9,8 @@ import ts from 'typescript';
 import { applyBalancedTeams, buildRankedTeamRows } from '../../lib/standings.ts';
 
 const require = createRequire(import.meta.url);
-const source = fs.readFileSync(new URL('./SifupWorkspace.tsx', import.meta.url), 'utf8');
-const compiled = ts.transpileModule(`${source}\nexport { NewMatchTeamSuggestion };`, {
+const source = fs.readFileSync(new URL('./ui.tsx', import.meta.url), 'utf8');
+const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
 const loaded = { exports: {} };

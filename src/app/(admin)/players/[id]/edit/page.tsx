@@ -1,4 +1,4 @@
-import { PlayerEditPage } from "@/components/admin/SifupWorkspace";
+import { PlayerEditPage } from "@/components/admin/PlayersView";
 import { getSifupData } from "@/lib/repository";
 import { getPlayerLogin, hasPermission } from "@/lib/auth";
 

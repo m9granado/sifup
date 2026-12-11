@@ -1,0 +1,546 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState, useTransition } from "react";
+import { Clipboard, MessageCircle, Save, Shield, X } from "lucide-react";
+import { mergePlayersAction, setMonthlyRosterAction } from "@/app/actions";
+import { buildRankedTeamRows, standingForMatchRow, type PlayerStanding, type TeamAssignableRow } from "@/lib/standings";
+import { formatCurrency, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, planRosterChange, playerForMatchRow, upsertMonthlyPayment, type RosterChangePlan } from "@/lib/store";
+import { MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_COLOR_LABEL, PAYMENT_STATUS_LABEL, TEAM_NAME } from "@/lib/sifup-constants";
+import type { MatchPlayer, MatchTeam, MatchTeamColor, PaymentStatus, Player, SifupData } from "@/lib/types";
+
+export type InitialDataProps = { initialData: SifupData };
+
+export function useSifupData(initialData: SifupData) {
+  const [data, setData] = useState<SifupData>(initialData);
+  const [prevInitialData, setPrevInitialData] = useState(initialData);
+  if (initialData !== prevInitialData) {
+    setPrevInitialData(initialData);
+    setData(initialData);
+  }
+  return { data, commit: setData };
+}
+
+
+function normalizePhone(phone: string) {
+  return phone.replace(/[^\d]/g, "");
+}
+
+export function whatsappHref(phone: string, text?: string) {
+  const normalized = normalizePhone(phone);
+  if (!normalized) return "";
+  const withCountry = normalized.startsWith("56") ? normalized : `56${normalized}`;
+  return text ? `https://wa.me/${withCountry}?text=${encodeURIComponent(text)}` : `https://wa.me/${withCountry}`;
+}
+
+
+function rosterPlanFor(data: SifupData, player: Player, monthKey: string, monthly: boolean, cancelGalletas = true) {
+  const payment = data.monthlyPayments.find((item) => item.playerId === player.id && item.monthKey === monthKey);
+  // Al pasar a galleta solo se recalculan los partidos si el jugador estaba en el roster mensual de ese mes.
+  const playerRows = !monthly && !payment ? [] : data.matchPlayers.filter((row) => matchRowBelongsToPlayer(row, player, data.players));
+  return planRosterChange({ playerRows, matches: data.matches, monthKey, monthly, payment, cancelGalletas });
+}
+
+function applyRosterPlanLocally(data: SifupData, player: Player, monthKey: string, monthly: boolean, plan: RosterChangePlan): SifupData {
+  const now = new Date().toISOString();
+  const updates = new Map(plan.rowUpdates.map((update) => [update.id, update]));
+  const matchPlayers = data.matchPlayers.map((row) => (updates.has(row.id) ? { ...row, ...updates.get(row.id), updatedAt: now } : row));
+  const monthlyPayments = monthly
+    ? upsertMonthlyPayment(data.monthlyPayments, monthlyPaymentFor(player, monthKey, data.monthlyPayments.find((item) => item.playerId === player.id && item.monthKey === monthKey)))
+    : data.monthlyPayments.filter((item) => !(item.playerId === player.id && item.monthKey === monthKey));
+  return { ...data, matchPlayers, monthlyPayments };
+}
+
+// Cambia mensual/galleta de un jugador en un mes y reconcilia los cobros de sus partidos.
+// `askCancel` = true pregunta antes de cancelar galletas impagas; false las cancela directo.
+export function changeRosterMembership(
+  data: SifupData,
+  commit: (next: SifupData) => void,
+  setError: (message: string) => void,
+  player: Player,
+  monthKey: string,
+  monthly: boolean,
+  askCancel = true,
+) {
+  let cancelGalletas = true;
+  const preview = rosterPlanFor(data, player, monthKey, monthly);
+  if (monthly && preview.unpaidGalletaCount > 0 && askCancel) {
+    cancelGalletas = confirm(`${player.name} tiene ${preview.unpaidGalletaCount} galleta(s) sin pagar en ${monthLabel(monthKey)} (${formatCurrency(preview.unpaidGalletaAmount)}).
+
+Aceptar: cancelarlas (las cubre la mensualidad).
+Cancelar: mantenerlas como deuda.`);
+  }
+  if (!monthly && preview.paidMonthlyAmount > 0 && !confirm(`${player.name} ya pago ${formatCurrency(preview.paidMonthlyAmount)} de mensualidad en ${monthLabel(monthKey)}. Al pasar a galleta ese registro se descarta. ¿Continuar?`)) return;
+  const plan = monthly && !cancelGalletas ? rosterPlanFor(data, player, monthKey, monthly, false) : preview;
+  setMonthlyRosterAction(player.id, monthKey, monthly, cancelGalletas)
+    .then(() => commit(applyRosterPlanLocally(data, player, monthKey, monthly, plan)))
+    .catch((err) => setError(err instanceof Error ? err.message : monthly ? "No se pudo agregar al roster de fijos." : "No se pudo quitar del roster de fijos."));
+}
+
+
+export function PageTitle({ title, description, action }: { title: string; description?: string; action?: React.ReactNode }) {
+  return (
+    <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <h1 className="text-2xl font-black uppercase tracking-tight text-white">{title}</h1>
+        {description ? <p className="mt-1 text-sm leading-6 text-(--muted)">{description}</p> : null}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return <section className={`panel p-4 ${className}`}>{children}</section>;
+}
+
+export function Button({
+  children,
+  onClick,
+  type = "button",
+  variant = "primary",
+  className = "",
+  disabled,
+  title,
+}: {
+  children: React.ReactNode;
+  onClick?: () => void | Promise<void>;
+  type?: "button" | "submit";
+  variant?: "primary" | "secondary" | "danger";
+  className?: string;
+  disabled?: boolean;
+  title?: string;
+}) {
+  const variants = {
+    primary: "bg-(--green) text-(--bg-deep) hover:bg-(--green-dark) hover:text-white border-(--green)",
+    secondary: "bg-white/[0.06] text-white hover:bg-white/[0.12] border-(--border)",
+    danger: "bg-(--red) text-white hover:bg-red-600 border-(--red)",
+  };
+  return (
+    <button
+      type={type}
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${variants[variant]} ${className}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function CtaLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <Link
+      href={href}
+      className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-(--green) bg-(--green) px-3 text-sm font-bold text-(--bg-deep) transition hover:bg-(--green-dark) hover:text-white"
+    >
+      {children}
+    </Link>
+  );
+}
+
+export function AdminOnlyNotice({ label = "Solo admin puede editar esta vista." }: { label?: string }) {
+  return (
+    <div className="mb-4 flex items-center gap-2 rounded-md border border-(--lime)/30 bg-(--lime)/10 px-3 py-2 text-sm text-(--lime)">
+      <Shield size={16} />
+      {label}
+    </div>
+  );
+}
+
+export function PaymentBadge({ status }: { status: PaymentStatus }) {
+  const styles = {
+    paid: "bg-(--green)/15 text-(--green) ring-(--green)/30",
+    unpaid: "bg-(--red)/15 text-(--red) ring-(--red)/30",
+    promised: "bg-(--gold)/15 text-(--gold) ring-(--gold)/30",
+  };
+  return <span className={`rounded-full px-2 py-1 text-xs font-bold ring-1 ${styles[status]}`}>{PAYMENT_STATUS_LABEL[status]}</span>;
+}
+
+export function Stat({
+  label,
+  value,
+  tone = "default",
+  icon,
+  size = "md",
+  highlight = false,
+}: {
+  label: string;
+  value: string | number;
+  tone?: "default" | "green" | "red" | "gold";
+  icon?: React.ReactNode;
+  size?: "md" | "lg";
+  highlight?: boolean;
+}) {
+  const iconToneClass = {
+    default: "bg-white/10 text-white",
+    green: "bg-(--green)/15 text-(--green)",
+    red: "bg-(--red)/15 text-(--red)",
+    gold: "bg-(--gold)/15 text-(--gold)",
+  }[tone];
+  const highlightClass = highlight
+    ? {
+        default: "ring-2 ring-white/30 bg-white/5",
+        green: "ring-2 ring-(--green)/40 bg-(--green)/10",
+        red: "ring-2 ring-(--red)/40 bg-(--red)/10",
+        gold: "ring-2 ring-(--gold)/40 bg-(--gold)/10",
+      }[tone]
+    : "";
+  const sizeClass = highlight ? "text-4xl" : size === "lg" ? "text-3xl" : "text-2xl";
+  return (
+    <Card className={`flex items-start justify-between gap-3 ${highlightClass}`}>
+      <div>
+        <p className="text-xs font-bold uppercase tracking-wide text-(--muted)">{label}</p>
+        <p className={`mt-2 font-black text-white ${sizeClass}`}>{value}</p>
+      </div>
+      {icon ? <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${iconToneClass}`}>{icon}</span> : null}
+    </Card>
+  );
+}
+
+
+export function CopyBlock({ title, text }: { title: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      // Clipboard access denegado o no disponible; el botón simplemente no confirma.
+    }
+  }
+  return (
+    <Card className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-bold text-white">{title}</h3>
+        <Button variant="secondary" onClick={copy}>
+          <Clipboard size={16} />
+          {copied ? "Copiado" : "Copiar"}
+        </Button>
+      </div>
+      <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-md bg-(--bg-deep) p-3 text-xs leading-5 text-(--muted)">{text}</pre>
+    </Card>
+  );
+}
+
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center" onClick={onClose}>
+      <div
+        className="panel w-full max-w-lg overflow-auto rounded-b-none rounded-t-2xl sm:rounded-2xl"
+        style={{ maxHeight: "calc(90dvh - env(safe-area-inset-bottom, 0px))", paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="sticky top-0 mb-3 flex items-center justify-between gap-3 bg-(--panel) px-4 pt-4">
+          <h2 className="text-lg font-black text-white">{title}</h2>
+          <button type="button" onClick={onClose} className="rounded-md p-1 text-(--muted) hover:bg-white/[0.08] hover:text-white" aria-label="Cerrar">
+            <X size={18} />
+          </button>
+        </div>
+        <div className="px-4">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+export function NewMatchTeamSuggestion<T extends TeamAssignableRow>({ rows, players, standings }: { rows: T[]; players: Player[]; standings: Map<string, PlayerStanding> }) {
+  const rankedRows = buildRankedTeamRows(rows, players, standings);
+  const teamA = rankedRows.filter((item) => item.suggestedTeam === "A");
+  const teamB = rankedRows.filter((item) => item.suggestedTeam === "B");
+  const pointsA = teamA.reduce((sum, item) => sum + (item.standing?.points ?? 0), 0);
+  const pointsB = teamB.reduce((sum, item) => sum + (item.standing?.points ?? 0), 0);
+  const pairs = Array.from({ length: Math.ceil(rankedRows.length / 2) }, (_, index) => rankedRows.slice(index * 2, index * 2 + 2));
+
+  if (rankedRows.length === 0) {
+    return (
+      <div className="rounded-md border border-(--border) bg-white/[0.04] p-3">
+        <p className="text-sm font-semibold text-white">Sin jugadores confirmados para sugerir equipos.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3 rounded-md border border-(--border) bg-white/[0.04] p-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-black uppercase tracking-wide text-white">Sugerencia automatica por ranking</p>
+          <p className="mt-1 text-xs text-(--muted)">Puntos del ranking +100 para arqueros, solo para este reparto. Rojo: 1, 4, 5, 8, 9, 12, 13. Amarillo: 2, 3, 6, 7, 10, 11, 14.</p>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-right text-xs font-black uppercase">
+          <span className="rounded-md border border-(--red)/35 bg-(--red)/10 px-3 py-2 text-(--red)">Rojo {teamA.length} - {pointsA} pts</span>
+          <span className="rounded-md border border-(--gold)/40 bg-(--gold)/10 px-3 py-2 text-(--gold)">Amarillo {teamB.length} - {pointsB} pts</span>
+        </div>
+      </div>
+      <div className="grid gap-2 lg:grid-cols-2">
+        {pairs.map((pair, pairIndex) => (
+          <div key={pairIndex} className="grid gap-2 rounded-md border border-white/10 bg-black/10 p-2 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
+            {pair.map((item, positionInPair) => {
+              const isArq = playerForMatchRow(item.row, players)?.isGoalkeeper === true;
+              return (
+                <div key={`${item.index}-${item.row.name}`} className={`rounded-md border px-3 py-2 ${item.suggestedTeam === "A" ? "border-(--red)/35 bg-(--red)/10" : "border-(--gold)/40 bg-(--gold)/10"}`}>
+                  <p className="text-xs font-black uppercase tracking-wide text-(--muted)">#{pairIndex * 2 + positionInPair + 1} - {TEAM_NAME[item.suggestedTeam]}</p>
+                  <p className="truncate font-semibold text-white">
+                    {item.row.name}
+                    {isArq ? (
+                      <span className="ml-1 inline-flex items-center rounded bg-amber-500/15 px-1 py-0.5 text-[8px] font-black text-amber-500 uppercase tracking-wider gap-0.5" title="Arquero">
+                        🧤 ARQ
+                      </span>
+                    ) : null}
+                  </p>
+                  <p className="text-xs font-semibold text-(--gold)">{item.standing?.points ?? 0}{isArq ? " + 100" : ""} pts para reparto</p>
+                </div>
+              );
+            })}
+            {pair.length === 2 ? <span className="hidden rounded-full bg-white/[0.1] px-2 py-1 text-center text-[10px] font-black text-(--muted) sm:block">VS</span> : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+
+export function Input({ label, value, onChange, type = "text" }: { label: string; value: string; onChange: (value: string) => void; type?: string }) {
+  return (
+    <label className="space-y-1 text-sm font-medium text-(--muted)">
+      <span>{label}</span>
+      <input
+        type={type}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-10 w-full rounded-md border border-(--border) bg-(--panel-strong) px-3 text-sm text-white outline-none focus:border-(--green) focus:ring-4 focus:ring-(--green)/20"
+      />
+    </label>
+  );
+}
+
+
+export function royalTeamRankingTotal(rows: MatchPlayer[], players: Player[], standings: Map<string, PlayerStanding>, teamId: string) {
+  return rows
+    .filter((row) => row.teamId === teamId && row.attendanceStatus === "confirmed")
+    .reduce((sum, row) => sum + (standingForMatchRow(row, players, standings)?.points ?? 0), 0);
+}
+
+export function RoyalTeamRoster({
+  teams,
+  rows,
+  players,
+  standings,
+  isAdmin,
+  onRenameTeam,
+  onAssignTeam,
+}: {
+  teams: MatchTeam[];
+  rows: MatchPlayer[];
+  players: Player[];
+  standings: Map<string, PlayerStanding>;
+  isAdmin: boolean;
+  onRenameTeam: (teamId: string, patch: Partial<Pick<MatchTeam, "name" | "color">>) => void;
+  onAssignTeam: (rowId: string, teamId: string) => void;
+}) {
+  const confirmedRows = rows.filter((row) => row.attendanceStatus === "confirmed");
+  return (
+    <div className="grid gap-3 lg:grid-cols-3">
+      {teams.map((team) => {
+        const colorClasses = MATCH_TEAM_COLOR_CLASSES[team.color];
+        const teamRows = confirmedRows.filter((row) => row.teamId === team.id);
+        const points = royalTeamRankingTotal(rows, players, standings, team.id);
+        return (
+          <div key={team.id} className={`space-y-2 rounded-md border p-3 ${colorClasses.border} ${colorClasses.bg}`}>
+            {isAdmin ? (
+              <div className="flex items-center gap-2">
+                <input
+                  value={team.name}
+                  onChange={(event) => onRenameTeam(team.id, { name: event.target.value })}
+                  className="min-w-0 flex-1 rounded-md border border-white/10 bg-black/20 px-2 py-1 text-xs font-black uppercase tracking-wide text-white outline-none"
+                />
+                <select
+                  value={team.color}
+                  onChange={(event) => onRenameTeam(team.id, { color: event.target.value as MatchTeamColor })}
+                  className="rounded-md border border-white/10 bg-black/20 px-1 py-1 text-[10px] font-bold text-white outline-none"
+                >
+                  {(Object.keys(MATCH_TEAM_COLOR_LABEL) as MatchTeamColor[]).map((color) => (
+                    <option key={color} value={color}>{MATCH_TEAM_COLOR_LABEL[color]}</option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <p className={`text-sm font-black uppercase tracking-wide ${colorClasses.text}`}>{team.name}</p>
+            )}
+            <p className={`text-xs font-black uppercase ${colorClasses.text}`}>{teamRows.length} jug · {points} pts</p>
+            <ul className="space-y-1">
+              {teamRows.map((row) => {
+                const isArq = playerForMatchRow(row, players)?.isGoalkeeper === true;
+                return (
+                  <li key={row.id} className="flex items-center justify-between gap-2 rounded border border-white/10 bg-black/10 px-2 py-1">
+                    <span className="truncate text-xs font-semibold text-white">
+                      {row.name}
+                      {isArq ? <span className="ml-1 text-[8px] font-black text-amber-500 uppercase">ARQ</span> : null}
+                    </span>
+                    {isAdmin ? (
+                      <select
+                        value={team.id}
+                        onChange={(event) => onAssignTeam(row.id, event.target.value)}
+                        className="rounded border border-white/10 bg-black/30 px-1 py-0.5 text-[10px] font-bold text-white outline-none"
+                      >
+                        {teams.map((option) => (
+                          <option key={option.id} value={option.id}>{option.name}</option>
+                        ))}
+                      </select>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+
+export function PlayerEditorForm({ player, onSave, players = [], allowMerge = true }: { player: Player; onSave: (patch: Partial<Player>) => void; players?: Player[]; allowMerge?: boolean }) {
+  const [draft, setDraft] = useState(draftPlayerWithIsGoalkeeper(player));
+  const whatsapp = whatsappHref(draft.phone);
+
+  const [mergeTargetId, setMergeTargetId] = useState("");
+  const [isMerging, startMergeTransition] = useTransition();
+  const [mergeError, setMergeError] = useState("");
+
+  function draftPlayerWithIsGoalkeeper(p: Player): Player {
+    return {
+      ...p,
+      isGoalkeeper: p.isGoalkeeper || false,
+    };
+  }
+
+  const otherPlayers = useMemo(() => {
+    return players
+      .filter((p) => p.id !== player.id)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [players, player.id]);
+
+  function handleMerge() {
+    if (!mergeTargetId) return;
+    const target = otherPlayers.find((p) => p.id === mergeTargetId);
+    if (!target) return;
+    if (!confirm(`¿Estás seguro de fusionar a ${player.name} dentro de ${target.name}? Esta acción es irreversible, moverá todos sus registros y eliminará a ${player.name}.`)) {
+      return;
+    }
+
+    startMergeTransition(async () => {
+      try {
+        await mergePlayersAction(player.id, mergeTargetId);
+        window.location.reload();
+      } catch (err) {
+        setMergeError(err instanceof Error ? err.message : "Error al fusionar jugadores.");
+      }
+    });
+  }
+
+  return (
+    <div className="space-y-3">
+      <Input label="Nombre" value={draft.name} onChange={(value) => setDraft({ ...draft, name: value })} />
+      <Input label="Pseudonimo" value={draft.nickname} onChange={(value) => setDraft({ ...draft, nickname: value })} />
+      <Input label="Sigla (3 caracteres)" value={draft.shortName} onChange={(value) => setDraft({ ...draft, shortName: value.slice(0, 3).toUpperCase() })} />
+      <Input label="Telefono" value={draft.phone} onChange={(value) => setDraft({ ...draft, phone: value })} />
+      <div className="flex gap-4">
+        <label className="flex items-center gap-2 text-sm font-medium text-(--muted)">
+          <input type="checkbox" checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} />
+          <span>Activo</span>
+        </label>
+        <label className="flex items-center gap-2 text-sm font-medium text-(--muted)">
+          <input type="checkbox" checked={draft.isGoalkeeper} onChange={(event) => setDraft({ ...draft, isGoalkeeper: event.target.checked })} />
+          <span>Arquero</span>
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-2 pt-2">
+        <Button onClick={() => onSave(draft)}><Save size={16} />Guardar</Button>
+        {whatsapp ? (
+          <a href={whatsapp} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-(--green) bg-(--green) px-3 text-sm font-bold text-(--bg-deep) hover:bg-(--green-dark) hover:text-white"><MessageCircle size={16} />WhatsApp</a>
+        ) : null}
+      </div>
+
+      {allowMerge && otherPlayers.length > 0 ? (
+        <div className="border-t border-white/10 pt-4 mt-4 space-y-3">
+          <h3 className="text-sm font-bold uppercase tracking-wider text-amber-500">Fusionar Jugador (Irreversible)</h3>
+          <p className="text-xs text-(--muted)">
+            Transfiere todos los partidos y pagos de <b>{player.name}</b> a otro jugador, y luego elimina la cuenta de <b>{player.name}</b>.
+          </p>
+          <div className="flex gap-2">
+            <select
+              value={mergeTargetId}
+              onChange={(e) => setMergeTargetId(e.target.value)}
+              className="h-10 flex-1 rounded-md border border-(--border) bg-(--panel-strong) px-3 text-sm text-white"
+              disabled={isMerging}
+            >
+              <option value="">-- Seleccionar jugador de destino --</option>
+              {otherPlayers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.paymentPlan === "monthly" ? "mensual" : "galleta"})
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="secondary"
+              onClick={handleMerge}
+              disabled={!mergeTargetId || isMerging}
+              className="border-amber-500/40 text-amber-500 hover:bg-amber-500 hover:text-white"
+            >
+              Fusionar
+            </Button>
+          </div>
+          {mergeError ? <p className="text-xs text-red-400 font-semibold">{mergeError}</p> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function PlayerMergeForm({ player, players, onMerged }: { player: Player; players: Player[]; onMerged: (targetId: string) => void }) {
+  const [mergeTargetId, setMergeTargetId] = useState("");
+  const [error, setError] = useState("");
+  const [isMerging, startMergeTransition] = useTransition();
+  const otherPlayers = useMemo(() => players.filter((item) => item.id !== player.id).sort((a, b) => a.name.localeCompare(b.name)), [players, player.id]);
+  const target = otherPlayers.find((item) => item.id === mergeTargetId);
+
+  function merge() {
+    if (!target) return;
+    if (!confirm(`¿Estás seguro de fusionar a ${player.name} dentro de ${target.name}? Esta acción es irreversible, moverá todos sus registros y eliminará a ${player.name}.`)) return;
+    startMergeTransition(async () => {
+      try {
+        await mergePlayersAction(player.id, target.id);
+        onMerged(target.id);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "No se pudo fusionar el jugador.");
+      }
+    });
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-(--muted)">Los partidos y pagos de <b className="text-white">{player.name}</b> pasarán al jugador destino. Esta acción no se puede deshacer.</p>
+      <label className="space-y-1 text-sm font-medium text-(--muted)"><span>Jugador destino</span><select value={mergeTargetId} onChange={(event) => setMergeTargetId(event.target.value)} disabled={isMerging} className="h-10 w-full rounded-md border border-(--border) bg-(--panel-strong) px-3 text-sm text-white"><option value="">-- Seleccionar jugador --</option>{otherPlayers.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.paymentPlan === "monthly" ? "mensual" : "galleta"})</option>)}</select></label>
+      {error ? <p className="text-sm font-semibold text-(--red)">{error}</p> : null}
+      <div className="flex justify-end"><Button variant="secondary" onClick={merge} disabled={!target || isMerging} className="border-amber-500/40 text-amber-500 hover:bg-amber-500 hover:text-white">{isMerging ? "Fusionando..." : "Fusionar jugador"}</Button></div>
+    </div>
+  );
+}

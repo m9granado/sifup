@@ -1,4 +1,4 @@
-import { NewMatchPage } from "@/components/admin/SifupWorkspace";
+import { NewMatchPage } from "@/components/admin/MatchesView";
 import { requireAdmin } from "@/lib/auth";
 import { getSifupData } from "@/lib/repository";
 

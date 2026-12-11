@@ -297,12 +297,17 @@ test("diálogo: nombres exactos, cupos, ambas CTA, Cancelar y Esc sin confirmaci
   }
   const trigger = new FocusTarget();
   const fallback = new FocusTarget();
-  const workspace = loadCloseModule("../components/admin/SifupWorkspace.tsx", {
+  const ui = loadCloseModule("../components/admin/ui.tsx", {
     react: { ...react, useRef: () => { const ref = { current: null }; refs.push(ref); return ref; }, useId: () => "close-fixture", useEffect: (effect: typeof effects[number]) => effects.push(effect) },
     "react/jsx-runtime": fixtureRequire("react/jsx-runtime"),
+  });
+  const workspace = loadCloseModule("../components/admin/MatchDetailView.tsx", {
+    react: { ...react, useRef: () => { const ref = { current: null }; refs.push(ref); return ref; }, useId: () => "close-fixture", useEffect: (effect: typeof effects[number]) => effects.push(effect) },
+    "react/jsx-runtime": fixtureRequire("react/jsx-runtime"),
+    "./ui": ui,
     document: { activeElement: trigger },
     HTMLElement: FocusTarget,
-  }, "export { CloseRosterDialog };") as { CloseRosterDialog: (props: Record<string, unknown>) => ReactElement };
+  }) as { CloseRosterDialog: (props: Record<string, unknown>) => ReactElement };
   const { match, rows } = closeFixture(12, 1);
   const proposal: RosterCloseProposal = rosterCloseProposal(match, rows);
   const choices: string[] = [];
@@ -379,14 +384,23 @@ function closePageHarness(initialData: SifupData, action: typeof import("../app/
     }] as const;
   }
   const unexpectedWrite = async () => { unexpectedWrites++; throw new Error("Escritura inesperada en fixture"); };
-  const workspace = loadCloseModule("../components/admin/SifupWorkspace.tsx", {
-    react: {
-      ...fixtureRequire("react"), useState,
-      useRef: (initial: unknown) => useState({ current: initial })[0],
-      useMemo: (calculate: () => unknown) => calculate(), useId: () => "close-page-fixture", useEffect: () => {},
-      useTransition: () => [false, (task: () => Promise<void>) => { tasks.push(task()); }],
-    },
+  const reactMock = {
+    ...fixtureRequire("react"), useState,
+    useRef: (initial: unknown) => useState({ current: initial })[0],
+    useMemo: (calculate: () => unknown) => calculate(), useId: () => "close-page-fixture", useEffect: () => {},
+    useTransition: () => [false, (task: () => Promise<void>) => { tasks.push(task()); }],
+  };
+  const ui = loadCloseModule("../components/admin/ui.tsx", {
+    react: reactMock,
     "react/jsx-runtime": fixtureRequire("react/jsx-runtime"),
+    "@/lib/store": fixtureRequire("./store.ts"),
+    "@/lib/standings": fixtureRequire("./standings.ts"),
+    "@/lib/sifup-constants": fixtureRequire("./sifup-constants.ts"),
+  });
+  const workspace = loadCloseModule("../components/admin/MatchDetailView.tsx", {
+    react: reactMock,
+    "react/jsx-runtime": fixtureRequire("react/jsx-runtime"),
+    "./ui": ui,
     "@/lib/store": fixtureRequire("./store.ts"),
     "@/lib/standings": fixtureRequire("./standings.ts"),
     "@/lib/sifup-constants": fixtureRequire("./sifup-constants.ts"),
@@ -397,7 +411,7 @@ function closePageHarness(initialData: SifupData, action: typeof import("../app/
     "next/navigation": { useRouter: () => ({ refresh: () => { refreshes++; } }) },
     "@/app/actions": { closeMatchRosterAction: action, updateMatchAction: unexpectedWrite, saveMatchDetailAction: unexpectedWrite },
     window: { location: { reload: () => { reloads++; } } },
-  }, "export { CloseRosterDialog };") as {
+  }) as {
     MatchDetailPage: (props: { id: string; initialData: SifupData }) => ReactElement;
     CloseRosterDialog: (props: Record<string, unknown>) => ReactElement<Record<string, unknown>>;
   };

@@ -254,3 +254,101 @@ export function applyBalancedTeams<T extends TeamAssignableRow>(
         : "none",
   }));
 }
+
+
+export function computePlayerStats(player: Player, data: SifupData) {
+  const appearances = data.matchPlayers.filter((row) => matchRowBelongsToPlayer(row, player, data.players) && row.attendanceStatus === "confirmed");
+  const record = calculateRankingRecord(appearances, data.matches, data.results, data.matchTeams);
+  const matchDebt = appearances.reduce((sum, row) => sum + Math.max(row.amountDue - row.amountPaid, 0), 0);
+  const monthlyDebt = data.monthlyPayments.filter((payment) => payment.playerId === player.id).reduce((sum, payment) => sum + Math.max(payment.expectedAmount - payment.amountPaid, 0), 0);
+  return {
+    appearances,
+    ...record,
+    matchDebt,
+    monthlyDebt,
+    pendingDebt: matchDebt + monthlyDebt,
+  };
+}
+
+export type RoyalAssignableRow = Pick<MatchPlayer, "attendanceStatus" | "name" | "playerId" | "whatsappOrder" | "team" | "teamId">;
+
+export type RankedRoyalTeamRow<T extends RoyalAssignableRow> = {
+  row: T;
+  index: number;
+  standing?: PlayerStanding;
+  suggestedTeamIndex: 0 | 1 | 2;
+};
+
+function suggestedRoyalTeamIndex(groupIndex: number, positionInGroup: number): 0 | 1 | 2 {
+  const order = groupIndex % 2 === 1 ? [2, 1, 0] : [0, 1, 2];
+  return order[positionInGroup] as 0 | 1 | 2;
+}
+
+export function buildRankedRoyalTeamRows<T extends RoyalAssignableRow>(
+  rows: T[],
+  players: Player[],
+  standings: Map<string, PlayerStanding>,
+): RankedRoyalTeamRow<T>[] {
+  const isGoalkeeper = (r: T) => playerForMatchRow(r, players)?.isGoalkeeper === true;
+
+  const mapped = rows
+    .map((row, index) => ({
+      row,
+      index,
+      standing: standingForMatchRow(row, players, standings),
+    }))
+    .filter((item) => item.row.attendanceStatus === "confirmed");
+
+  const goalkeepers = mapped.filter((item) => isGoalkeeper(item.row));
+  const fieldPlayers = mapped.filter((item) => !isGoalkeeper(item.row));
+
+  const sortByRank = (a: (typeof mapped)[0], b: (typeof mapped)[0]) => {
+    const rankA = a.standing?.rank ?? Number.MAX_SAFE_INTEGER;
+    const rankB = b.standing?.rank ?? Number.MAX_SAFE_INTEGER;
+    if (rankA !== rankB) return rankA - rankB;
+    const pointsA = a.standing?.points ?? -1;
+    const pointsB = b.standing?.points ?? -1;
+    if (pointsA !== pointsB) return pointsB - pointsA;
+    return teamRowOrder(a.row, a.index) - teamRowOrder(b.row, b.index) || a.row.name.localeCompare(b.row.name);
+  };
+
+  goalkeepers.sort(sortByRank);
+  fieldPlayers.sort(sortByRank);
+
+  const rankedFieldPlayers = fieldPlayers.map((item, index): RankedRoyalTeamRow<T> => ({
+    ...item,
+    suggestedTeamIndex: suggestedRoyalTeamIndex(Math.floor(index / 3), index % 3),
+  }));
+
+  const pointsByTeam: [number, number, number] = [0, 1, 2].map((teamIndex) =>
+    rankedFieldPlayers
+      .filter((item) => item.suggestedTeamIndex === teamIndex)
+      .reduce((sum, item) => sum + (item.standing?.points ?? 0), 0),
+  ) as [number, number, number];
+
+  const rankedGoalkeepers = goalkeepers.map((item): RankedRoyalTeamRow<T> => {
+    const order = ([0, 1, 2] as const).slice().sort((a, b) => pointsByTeam[a] - pointsByTeam[b]);
+    const suggestedTeamIndex = order[0];
+    pointsByTeam[suggestedTeamIndex] += item.standing?.points ?? 0;
+    return { ...item, suggestedTeamIndex };
+  });
+
+  return [...rankedGoalkeepers, ...rankedFieldPlayers];
+}
+
+export function applyBalancedRoyalTeams<T extends RoyalAssignableRow>(
+  rows: T[],
+  players: Player[],
+  standings: Map<string, PlayerStanding>,
+  teamIds: [string, string, string],
+): T[] {
+  const assignments = new Map<number, string>();
+  buildRankedRoyalTeamRows(rows, players, standings).forEach((item) => {
+    assignments.set(item.index, teamIds[item.suggestedTeamIndex]);
+  });
+  return rows.map((row, index) => ({
+    ...row,
+    team: "none",
+    teamId: row.attendanceStatus === "confirmed" ? assignments.get(index) : undefined,
+  }));
+}

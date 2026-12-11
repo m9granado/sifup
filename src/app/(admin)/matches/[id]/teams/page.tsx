@@ -1,4 +1,4 @@
-import { TeamsPage } from "@/components/admin/SifupWorkspace";
+import { TeamsPage } from "@/components/admin/TeamsView";
 import { getSifupData } from "@/lib/repository";
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {

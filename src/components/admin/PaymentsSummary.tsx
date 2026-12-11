@@ -7,7 +7,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Clock, Plus } from "lucide-react";
 import { addClubExpenseAction, saveMonthlyPaymentAction, setMatchPlayerPaymentStatusAction } from "@/app/actions";
-import { Button, Card, Input, Modal, PageTitle, Stat } from "./SifupWorkspace";
+import { Button, Card, Input, Modal, PageTitle, Stat } from "./ui";
 import { todayInSantiago } from "@/lib/sifup-date";
 import { findPlayerByAlias, formatCurrency, isPlayerMonthlyForMonth, monthLabel, monthlyPaymentFor, newId, shiftMonthKey } from "@/lib/store";
 import type { ClubExpense, Match, MatchPlayer, MonthlyPayment, Player, SifupData } from "@/lib/types";
