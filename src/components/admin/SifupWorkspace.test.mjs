@@ -6,18 +6,22 @@ import vm from 'node:vm';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
+import { applyBalancedTeams, buildRankedTeamRows } from '../../lib/standings.ts';
+
 const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL('./SifupWorkspace.tsx', import.meta.url), 'utf8');
-const compiled = ts.transpileModule(`${source}\nexport { buildRankedTeamRows, applyBalancedTeams, NewMatchTeamSuggestion };`, {
+const compiled = ts.transpileModule(`${source}\nexport { NewMatchTeamSuggestion };`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
 const loaded = { exports: {} };
 vm.runInThisContext(`(function(require,module,exports){${compiled}\n})`)((name) => {
   if (name === '@/lib/store') return require('../../lib/store.ts');
+  if (name === '@/lib/standings') return require('../../lib/standings.ts');
+  if (name === '@/lib/sifup-constants') return require('../../lib/sifup-constants.ts');
   if (name.startsWith('react')) return require(name);
   return {};
 }, loaded, loaded.exports);
-const { buildRankedTeamRows, applyBalancedTeams, NewMatchTeamSuggestion } = loaded.exports;
+const { NewMatchTeamSuggestion } = loaded.exports;
 
 function fixture(keepers = []) {
   const players = Array.from({ length: 14 }, (_, i) => ({

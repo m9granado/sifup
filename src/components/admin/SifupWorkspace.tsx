@@ -8,13 +8,11 @@ import { courtFinanceSummary } from "@/lib/court-payments";
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, Clipboard, Clock, Cookie, MapPin, Medal, MessageCircle, Pencil, Plus, RotateCcw, Save, Search, Share, Shield, Sparkles, TriangleAlert, Trophy, UserMinus, UserPlus, Users, WalletCards, X } from "lucide-react";
-import { downloadTeamsChallengeImage, type FormResult } from "@/lib/teams-image";
+import { downloadStandingsImage, downloadTeamsChallengeImage, type FormResult } from "@/lib/teams-image";
 import {
   clearMatchFinalStandingAction,
   closeMatchRosterAction,
-  createMatchAction,
   finishMatchGameAction,
-  markMatchPlayerPaidAction,
   saveMatchAction,
   saveMatchDetailAction,
   saveMatchTeamsAction,
@@ -34,13 +32,14 @@ import {
 import type { PlayerLogin } from "@/lib/auth";
 import { useIsAdmin } from "./AuthMode";
 import { parseWhatsAppList } from "@/lib/parser";
+import { matchStatusLabels } from "@/lib/matches-overview";
+import { monthKey, todayInSantiago, weekLabel } from "@/lib/sifup-date";
 import type { RosterChangePlan, RosterCloseChoice, RosterCloseProposal, RosterCloseResult } from "@/lib/store";
-import { rosterCloseProposal, rosterWaitlistRows } from "@/lib/store";
-import { adjacentMatches, currentMonthKey, formatCurrency, isPlayerMonthlyForMonth, monthLabel, monthlyPaymentFor, newId, newMatchId, newPlayerId, nextMatch, planRosterChange, replaceMatchPlayers, shiftMonthKey, sortByWhatsappOrder, summarizeMatch, upsertMatch, upsertMonthlyPayment, upsertPlayer, upsertResult, whatsappOrderFor } from "@/lib/store";
-import { calculateRankingRecord, pointsForMatchRow, rankingMatches } from "@/lib/standings";
+import { adjacentMatches, currentMonthKey, findPlayerByAlias, formatCurrency, isMonthlyMatchRow, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, newId, newMatchId, newPlayerId, nextMatch, normalizeName, planRosterChange, playerForMatchRow, replaceMatchPlayers, rosterCloseProposal, rosterWaitlistRows, shiftMonthKey, sortByWhatsappOrder, sortRowsMonthlyFirst, summarizeMatch, syncSavedPlayer, upsertMatch, upsertMonthlyPayment, upsertPlayer, upsertResult, whatsappOrderFor } from "@/lib/store";
+import { applyBalancedTeams, buildRankedTeamRows, buildStandingsMap, calculateRankingRecord, pointsForMatchRow, rankingMatches, standingForMatchRow, type PlayerStanding, type TeamAssignableRow } from "@/lib/standings";
 import { matchSummaryMessage, royalTeamsMessage, teamsMessage } from "@/lib/whatsapp";
-import { COURT_COST, LOSS_POINTS, MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_COLOR_LABEL, MATCH_TEAM_DEFAULT_COLORS, MONTHLY_AMOUNT, PAYMENT_STATUS_LABEL, PER_MATCH_AMOUNT, ROYAL_GAME_TIME_LIMIT_MIN, ROYAL_GOAL_DIFF_TO_WIN, ROYAL_SQUAD_TARGET, SQUAD_TARGET, WIN_POINTS } from "@/lib/sifup-constants";
-import type { AttendanceStatus, ClubExpense, GameEndReason, Match, MatchFormat, MatchGame, MatchPlayer, MatchResult, MatchTeam, MatchTeamColor, MonthlyPayment, PaymentPlan, PaymentStatus, Player, SifupData, Team } from "@/lib/types";
+import { COURT_COST, DEFAULT_MATCH_FORMAT, LOSS_POINTS, MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_COLOR_LABEL, MATCH_TEAM_DEFAULT_COLORS, MONTHLY_AMOUNT, PAYMENT_STATUS_LABEL, PER_MATCH_AMOUNT, ROYAL_GAME_TIME_LIMIT_MIN, ROYAL_GOAL_DIFF_TO_WIN, SQUAD_TARGET, TEAM_NAME, WIN_POINTS, squadTargetFor } from "@/lib/sifup-constants";
+import type { AttendanceStatus, ClubExpense, GameEndReason, Match, MatchFormat, MatchGame, MatchPlayer, MatchResult, MatchStatus, MatchTeam, MatchTeamColor, MonthlyPayment, PaymentPlan, PaymentStatus, Player, SifupData, Team } from "@/lib/types";
 
 const sampleInput = `martes 30 junio, 21 horas, agrupacion de sordos:
 
@@ -58,21 +57,6 @@ const sampleInput = `martes 30 junio, 21 horas, agrupacion de sordos:
 12. Felipe arquero (galleta Cooper)`;
 
 type InitialDataProps = { initialData: SifupData };
-type PlayerStanding = {
-  rank: number;
-  points: number;
-  played: number;
-  wins: number;
-  draws: number;
-  losses: number;
-};
-type TeamAssignableRow = Pick<MatchPlayer, "attendanceStatus" | "name" | "playerId" | "team" | "whatsappOrder"> & { id?: string };
-type RankedTeamRow<T extends TeamAssignableRow> = {
-  row: T;
-  index: number;
-  standing?: PlayerStanding;
-  suggestedTeam: Team;
-};
 
 function useSifupData(initialData: SifupData) {
   const [data, setData] = useState<SifupData>(initialData);
@@ -82,38 +66,6 @@ function useSifupData(initialData: SifupData) {
     setData(initialData);
   }
   return { data, commit: setData };
-}
-
-function monthKey(date: string) {
-  return date.slice(0, 7);
-}
-
-function weekLabel(date: string) {
-  if (!date) return "";
-  const value = new Date(`${date}T12:00:00`);
-  const month = new Intl.DateTimeFormat("es-CL", { month: "short" }).format(value).replace(".", "");
-  return `${Math.ceil(value.getDate() / 7)}a sem ${month}`;
-}
-
-export function findKnownPlayer(players: Player[], name: string) {
-  const clean = name.trim().toLowerCase();
-  const normalized = clean === "wictor" ? "victor" : clean;
-
-  // Normalized group aliases for Piti / Pituto / Cristopher
-  const pitiAliases = ["piti", "pituto", "cristopher"];
-  if (pitiAliases.includes(clean)) {
-    const found = players.find(
-      (player) =>
-        pitiAliases.includes(player.name.toLowerCase()) ||
-        pitiAliases.includes(player.nickname.toLowerCase())
-    );
-    if (found) return found;
-  }
-
-  return players.find((player) => {
-    const aliases = [player.name, ...player.nickname.split(/[|,/]/)].map((alias) => alias.trim().toLowerCase());
-    return aliases.includes(clean) || aliases.includes(normalized);
-  });
 }
 
 function addPlayerAlias(player: Player, alias: string) {
@@ -140,49 +92,8 @@ function googleMapsHref(location: string) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;
 }
 
-function teamLabel(team: Team) {
-  if (team === "A") return "Rojo";
-  if (team === "B") return "Amarillo";
-  return "Sin equipo";
-}
-
 function matchStatusLabel(status: string) {
-  return { open: "Abierto", confirmed: "Confirmado", played: "Jugado", roster_locked: "Lista cerrada", suspended: "Suspendido" }[status] ?? status;
-}
-
-function playerForMatchRow(row: Pick<MatchPlayer, "playerId" | "name">, players: Player[]) {
-  return players.find((player) => player.id === row.playerId) ?? findKnownPlayer(players, row.name);
-}
-
-function matchRowBelongsToPlayer(row: Pick<MatchPlayer, "playerId" | "name">, player: Player, players: Player[]) {
-  return row.playerId === player.id || playerForMatchRow(row, players)?.id === player.id;
-}
-
-function isMonthlyMatchRow(row: MatchPlayer, players: Player[], monthKey: string, monthlyPayments: MonthlyPayment[]) {
-  // Roster is canonical when the player is known; the "mensualidad" note is only
-  // a fallback for unresolved rows (mirrors whatsapp.ts's isMonthlyRow).
-  const player = playerForMatchRow(row, players);
-  if (player) return isPlayerMonthlyForMonth(player.id, monthKey, players, monthlyPayments);
-  return row.note.toLowerCase().includes("mensualidad");
-}
-
-function buildPlayerStandings(data: SifupData) {
-  const ranked = data.players
-    .map((player) => {
-      const appearances = data.matchPlayers.filter((row) => matchRowBelongsToPlayer(row, player, data.players) && row.attendanceStatus === "confirmed");
-      const record = calculateRankingRecord(appearances, data.matches, data.results, data.matchTeams);
-      return {
-        id: player.id,
-        name: player.name,
-        ...record,
-      };
-    })
-    .sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.played - a.played);
-
-  return new Map(ranked.flatMap((row, index) => {
-    const standing = { rank: index + 1, points: row.points, played: row.played, wins: row.wins, draws: row.draws, losses: row.losses };
-    return [[row.id, standing], [row.name.toLowerCase(), standing]] as const;
-  }));
+  return matchStatusLabels[status as MatchStatus] ?? status;
 }
 
 function rosterPlanFor(data: SifupData, player: Player, monthKey: string, monthly: boolean, cancelGalletas = true) {
@@ -242,60 +153,9 @@ function computePlayerStats(player: Player, data: SifupData) {
   };
 }
 
-function standingForMatchRow(row: Pick<MatchPlayer, "playerId" | "name">, players: Player[], standings: Map<string, PlayerStanding>) {
-  const player = playerForMatchRow(row, players);
-  return standings.get(player?.id ?? "") ?? standings.get(row.name.toLowerCase());
-}
-
 function rowOrder(row: Pick<MatchPlayer, "whatsappOrder"> & Partial<Pick<MatchPlayer, "id">>, index: number) {
   if (row.whatsappOrder || row.id) return whatsappOrderFor(row as MatchPlayer);
   return index + 1;
-}
-
-function suggestedTeamForRank(pairIndex: number, positionInPair: number): Team {
-  if (positionInPair > 1) return "none";
-  const invertedPair = pairIndex % 2 === 1;
-  if (!invertedPair) return positionInPair === 0 ? "A" : "B";
-  return positionInPair === 0 ? "B" : "A";
-}
-
-function buildRankedTeamRows<T extends TeamAssignableRow>(rows: T[], players: Player[], standings: Map<string, PlayerStanding>) {
-  const isGoalkeeper = (r: T) => {
-    return playerForMatchRow(r, players)?.isGoalkeeper === true;
-  };
-
-  const mapped = rows
-    .map((row, index) => {
-      const standing = standingForMatchRow(row, players, standings);
-      return { row, index, standing, balancingPoints: (standing?.points ?? 0) + (isGoalkeeper(row) ? 100 : 0) };
-    })
-    .filter((item) => item.row.attendanceStatus === "confirmed");
-
-  const sortByRank = (a: typeof mapped[0], b: typeof mapped[0]) => {
-    if (a.balancingPoints !== b.balancingPoints) return b.balancingPoints - a.balancingPoints;
-    const rankA = a.standing?.rank ?? Number.MAX_SAFE_INTEGER;
-    const rankB = b.standing?.rank ?? Number.MAX_SAFE_INTEGER;
-    if (rankA !== rankB) return rankA - rankB;
-    return rowOrder(a.row, a.index) - rowOrder(b.row, b.index) || a.row.name.localeCompare(b.row.name);
-  };
-
-  return mapped.sort(sortByRank).map((item, index): RankedTeamRow<T> => ({
-    ...item,
-    suggestedTeam: suggestedTeamForRank(Math.floor(index / 2), index % 2),
-  }));
-}
-
-function applyBalancedTeams<T extends TeamAssignableRow>(rows: T[], players: Player[], standings: Map<string, PlayerStanding>, playableRowIds?: Set<string>) {
-  const assignments = new Map<number, Team>();
-  buildRankedTeamRows(rows, players, standings).forEach((item) => {
-    assignments.set(item.index, item.suggestedTeam);
-  });
-  return rows.map((row, index) => ({
-    ...row,
-    team: (row.attendanceStatus === "confirmed" || (row.attendanceStatus === "waitlist" && Boolean(row.id && (!playableRowIds || playableRowIds.has(row.id)))))
-      ? assignments.get(index) ?? "none"
-      : "none",
-  }));
 }
 
 type RoyalAssignableRow = Pick<MatchPlayer, "attendanceStatus" | "name" | "playerId" | "whatsappOrder" | "team" | "teamId">;
@@ -386,15 +246,6 @@ function sortRowsWithMonthlyLast(rows: MatchPlayer[], players: Player[], monthKe
   });
 }
 
-function sortRowsMonthlyFirst(rows: MatchPlayer[], players: Player[], monthKey: string, monthlyPayments: MonthlyPayment[]) {
-  return [...rows].sort((a, b) => {
-    const monthlyA = isMonthlyMatchRow(a, players, monthKey, monthlyPayments) ? 0 : 1;
-    const monthlyB = isMonthlyMatchRow(b, players, monthKey, monthlyPayments) ? 0 : 1;
-    if (monthlyA !== monthlyB) return monthlyA - monthlyB;
-    return whatsappOrderFor(a) - whatsappOrderFor(b) || a.name.localeCompare(b.name);
-  });
-}
-
 export function PageTitle({ title, description, action }: { title: string; description?: string; action?: React.ReactNode }) {
   return (
     <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -473,10 +324,6 @@ export function PaymentBadge({ status }: { status: PaymentStatus }) {
     promised: "bg-(--gold)/15 text-(--gold) ring-(--gold)/30",
   };
   return <span className={`rounded-full px-2 py-1 text-xs font-bold ring-1 ${styles[status]}`}>{PAYMENT_STATUS_LABEL[status]}</span>;
-}
-
-function StatusBadge({ value }: { value: string }) {
-  return <span className="rounded-full bg-white/[0.08] px-2 py-1 text-xs font-bold text-white ring-1 ring-(--border)">{value}</span>;
 }
 
 export function Stat({
@@ -619,73 +466,6 @@ function nextWeekDates(latestDate: string, count: number) {
   return dates;
 }
 
-export function DashboardPage({ initialData }: InitialDataProps) {
-  const isAdmin = useIsAdmin();
-  const { data } = useSifupData(initialData);
-  const match = nextMatch(data.matches);
-  const rows = data.matchPlayers.filter((row) => row.matchId === match?.id);
-  const summary = summarizeMatch(rows);
-
-  return (
-    <>
-      <section className="hero">
-        <div className="hero-bg" aria-hidden="true"></div>
-        <div className="hero-copy">
-          <div className="label-row">
-            <span>SIFUP</span>
-            <strong>Resumen del proximo partido</strong>
-          </div>
-          <h1>Inicio</h1>
-          <p>Vision general del proximo partido, jugadores confirmados y estado de cobranza.</p>
-        </div>
-        <div className="hero-metrics" aria-label="Vision general">
-          <article className="metric cyan">
-            <span>Confirmados</span>
-            <strong>{summary.confirmedCount}</strong>
-          </article>
-          <article className="metric lime">
-            <span>Pagados</span>
-            <strong>{summary.paidCount}</strong>
-          </article>
-          <article className="metric pink">
-            <span>Pendiente</span>
-            <strong>{formatCurrency(summary.pendingAmount)}</strong>
-          </article>
-          <article className="metric gold">
-            <span>Recaudado</span>
-            <strong>{formatCurrency(summary.totalCollected)}</strong>
-          </article>
-        </div>
-      </section>
-      <div className="mt-5 flex items-center justify-end">
-        {isAdmin ? <CtaLink href="/matches/new"><Plus size={16} />Nuevo partido</CtaLink> : null}
-      </div>
-      {!isAdmin ? <AdminOnlyNotice label="Vista publica: entra como admin para crear partidos y editar pagos." /> : null}
-      <div className="mt-4 grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-        <Card>
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold">{match?.weekLabel || match?.date} - {match?.time}</h2>
-              <p className="mt-1 text-sm text-(--muted)">{match?.location}</p>
-            </div>
-            {match ? <StatusBadge value={matchStatusLabel(match.status)} /> : null}
-          </div>
-          <div className="mt-4 divide-y divide-white/10">
-            {rows.slice(0, 8).map((row) => (
-              <div key={row.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                <span className="font-medium">{row.name}</span>
-                <PaymentBadge status={row.paymentStatus} />
-              </div>
-            ))}
-          </div>
-        </Card>
-        {match ? <CopyBlock title="Resumen del partido" text={matchSummaryMessage(match, rows, data.players, data.monthlyPayments)} /> : null}
-      </div>
-      <div className="mt-4"><PaymentAccountCard data={data} /></div>
-    </>
-  );
-}
-
 export function MatchesPage({ initialData }: InitialDataProps) {
   const isAdmin = useIsAdmin();
   const { data, commit } = useSifupData(initialData);
@@ -714,11 +494,12 @@ export function MatchesPage({ initialData }: InitialDataProps) {
             courtCost: latest.courtCost,
             courtPrepaid: true,
             notes: "",
-            matchFormat: "clasico",
+            matchFormat: DEFAULT_MATCH_FORMAT,
+            squadTarget: SQUAD_TARGET,
             createdAt: now,
             updatedAt: now,
           };
-          await createMatchAction(match, []);
+          await saveMatchAction(match, []);
           next = upsertMatch(next, match);
         }
         commit(next);
@@ -747,7 +528,7 @@ export function MatchesPage({ initialData }: InitialDataProps) {
         }
       />
       {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
-      <MatchesList data={data} today={new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())} />
+      <MatchesList data={data} today={todayInSantiago()} />
     </>
   );
 }
@@ -787,7 +568,7 @@ function NewMatchTeamSuggestion<T extends TeamAssignableRow>({ rows, players, st
               const isArq = playerForMatchRow(item.row, players)?.isGoalkeeper === true;
               return (
                 <div key={`${item.index}-${item.row.name}`} className={`rounded-md border px-3 py-2 ${item.suggestedTeam === "A" ? "border-(--red)/35 bg-(--red)/10" : "border-(--gold)/40 bg-(--gold)/10"}`}>
-                  <p className="text-xs font-black uppercase tracking-wide text-(--muted)">#{pairIndex * 2 + positionInPair + 1} - {teamLabel(item.suggestedTeam)}</p>
+                  <p className="text-xs font-black uppercase tracking-wide text-(--muted)">#{pairIndex * 2 + positionInPair + 1} - {TEAM_NAME[item.suggestedTeam]}</p>
                   <p className="truncate font-semibold text-white">
                     {item.row.name}
                     {isArq ? (
@@ -895,11 +676,11 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
   const [match, setMatch] = useState({ date: "", time: "21:00", location: "", totalCost: COURT_COST, notes: "" });
   const [rows, setRows] = useState<Omit<MatchPlayer, "id" | "matchId" | "createdAt" | "updatedAt">[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
-  const [matchFormat, setMatchFormat] = useState<MatchFormat>("clasico");
+  const [matchFormat, setMatchFormat] = useState<MatchFormat>(DEFAULT_MATCH_FORMAT);
   const [royalTeams, setRoyalTeams] = useState<[RoyalTeamDraft, RoyalTeamDraft, RoyalTeamDraft]>(
     () => [0, 1, 2].map((index) => ({ id: newId("team"), name: `Equipo ${index + 1}`, color: MATCH_TEAM_DEFAULT_COLORS[index] })) as [RoyalTeamDraft, RoyalTeamDraft, RoyalTeamDraft],
   );
-  const standings = useMemo(() => buildPlayerStandings(data), [data]);
+  const standings = useMemo(() => buildStandingsMap(data), [data]);
   const royalTeamIds = useMemo(() => royalTeams.map((team) => team.id) as [string, string, string], [royalTeams]);
 
   function balanceRows<T extends RoyalAssignableRow & TeamAssignableRow>(source: T[]): T[] {
@@ -950,12 +731,13 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
       courtPrepaid: true,
       notes: match.notes,
       matchFormat,
+      squadTarget: squadTargetFor({ matchFormat }),
       createdAt: now,
       updatedAt: now,
     };
     const balancedRows = balanceRows(rows);
     const nextRows: MatchPlayer[] = balancedRows.map((row) => {
-      const player = findKnownPlayer(data.players, row.name);
+      const player = findPlayerByAlias(data.players, row.name);
       const monthly = player ? isPlayerMonthlyForMonth(player.id, nextMatch.monthKey, data.players, data.monthlyPayments) : false;
       return {
         ...row,
@@ -983,7 +765,7 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
       : undefined;
     startTransition(async () => {
       try {
-        await createMatchAction(nextMatch, nextRows, nextTeams);
+        await saveMatchAction(nextMatch, nextRows, nextTeams);
         commit({
           ...replaceMatchPlayers(upsertMatch(data, nextMatch), matchId, nextRows),
           matchTeams: nextTeams ? [...data.matchTeams, ...nextTeams] : data.matchTeams,
@@ -998,21 +780,21 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
   return (
     <>
       <PageTitle title="Nuevo partido" description="Pega la lista WhatsApp, revisa la tabla editable y guarda en la base." />
-      <div className="mb-4 inline-flex rounded-md border border-(--border) bg-white/[0.04] p-1 text-sm font-bold">
-        <button
-          type="button"
-          onClick={() => setMatchFormat("clasico")}
-          className={`rounded px-3 py-1.5 transition ${matchFormat === "clasico" ? "bg-(--green) text-black" : "text-(--muted) hover:text-white"}`}
-        >
-          Clasico (2 equipos)
-        </button>
-        <button
-          type="button"
-          onClick={() => setMatchFormat("rey_de_la_cancha")}
-          className={`rounded px-3 py-1.5 transition ${matchFormat === "rey_de_la_cancha" ? "bg-(--green) text-black" : "text-(--muted) hover:text-white"}`}
-        >
-          Rey de la Cancha (3 equipos)
-        </button>
+      <div className="mb-4 inline-flex flex-wrap rounded-md border border-(--border) bg-white/[0.04] p-1 text-sm font-bold">
+        {([
+          ["7x7", "7x7 (14 cupos)"],
+          ["clasico", "6x6 Clasico (12 cupos)"],
+          ["rey_de_la_cancha", "Rey de la Cancha (3 equipos)"],
+        ] as const).map(([format, label]) => (
+          <button
+            key={format}
+            type="button"
+            onClick={() => setMatchFormat(format)}
+            className={`rounded px-3 py-1.5 transition ${matchFormat === format ? "bg-(--green) text-black" : "text-(--muted) hover:text-white"}`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
       <div className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
         <Card className="space-y-3">
@@ -1033,7 +815,7 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
           ) : (
             <NewMatchTeamSuggestion rows={rows} players={data.players} standings={standings} />
           )}
-          <MatchEditor match={match} setMatch={setMatch} rows={rows} updateRow={updateRow} knownLocations={data.matches.map((item) => item.location)} lastLocation={data.matches[0]?.location ?? ""} showTeamColumn={matchFormat === "clasico"} />
+          <MatchEditor match={match} setMatch={setMatch} rows={rows} updateRow={updateRow} knownLocations={data.matches.map((item) => item.location)} lastLocation={data.matches[0]?.location ?? ""} showTeamColumn={matchFormat !== "rey_de_la_cancha"} />
         </div>
       </div>
     </>
@@ -1183,11 +965,9 @@ type UnansweredPlayerItem = {
 
 function AttendanceStatusButtonGroup({
   currentStatus,
-  isConfirmedSection,
   onSelect,
 }: {
   currentStatus?: string;
-  isConfirmedSection: boolean;
   onSelect: (status: AttendanceStatus) => void;
 }) {
   const isWaitlist = currentStatus === "waitlist" || currentStatus === "galleta" || currentStatus === "banca";
@@ -1276,7 +1056,6 @@ function UnifiedRosterRow({
   team,
   teamsAssigned,
   isAdmin,
-  isConfirmedSection,
   currentStatus,
   whatsappUrl,
   onOpenDetails,
@@ -1294,7 +1073,6 @@ function UnifiedRosterRow({
   team?: Team;
   teamsAssigned: boolean;
   isAdmin: boolean;
-  isConfirmedSection: boolean;
   currentStatus?: string;
   whatsappUrl?: string;
   onOpenDetails?: () => void;
@@ -1369,7 +1147,6 @@ function UnifiedRosterRow({
           {onSetStatus ? (
             <AttendanceStatusButtonGroup
               currentStatus={currentStatus}
-              isConfirmedSection={isConfirmedSection}
               onSelect={onSetStatus}
             />
           ) : null}
@@ -1435,13 +1212,9 @@ function UnifiedMatchRoster({
   monthlyPayments,
   isAdmin,
   onOpenDetails,
-  onMarkOut,
-  onRejoin,
   onRemove,
   onAssociate,
   onAddPlayer,
-  onQuickConfirmPlayer,
-  onQuickMarkPlayerOut,
   onQuickSetAttendanceStatus,
   onSetAttendanceStatus,
 }: {
@@ -1453,13 +1226,9 @@ function UnifiedMatchRoster({
   monthlyPayments: MonthlyPayment[];
   isAdmin: boolean;
   onOpenDetails?: (rowId?: string, player?: Player) => void;
-  onMarkOut?: (rowId: string) => void;
-  onRejoin?: (rowId: string) => void;
   onRemove?: (rowId: string) => void;
   onAssociate?: (rowId: string) => void;
   onAddPlayer?: () => void;
-  onQuickConfirmPlayer?: (player: Player) => void;
-  onQuickMarkPlayerOut?: (player: Player) => void;
   onQuickSetAttendanceStatus?: (player: Player, status: MatchPlayer["attendanceStatus"]) => void;
   onSetAttendanceStatus?: (rowId: string, status: MatchPlayer["attendanceStatus"]) => void;
 }) {
@@ -1474,8 +1243,7 @@ function UnifiedMatchRoster({
   const [showAllUnanswered, setShowAllUnanswered] = useState(false);
   const [sort, setSort] = useState<{ key: MatchPlayerSortKey; direction: "asc" | "desc" }>({ key: "order", direction: "asc" });
 
-  const isRoyal = match.matchFormat === "rey_de_la_cancha";
-  const squadTarget = isRoyal ? ROYAL_SQUAD_TARGET : (match.squadTarget ?? SQUAD_TARGET);
+  const squadTarget = squadTargetFor(match);
   const teamsAssigned = hasTeamsAssigned(rows);
 
   const confirmedRows = useMemo(() => {
@@ -1857,7 +1625,6 @@ function UnifiedMatchRoster({
                         team={row.team}
                         teamsAssigned={teamsAssigned}
                         isAdmin={isAdmin}
-                        isConfirmedSection={true}
                         currentStatus={row.attendanceStatus}
                         whatsappUrl={whatsapp}
                         onOpenDetails={onOpenDetails ? () => onOpenDetails(row.id, player) : undefined}
@@ -1915,7 +1682,6 @@ function UnifiedMatchRoster({
                         team={row.team}
                         teamsAssigned={teamsAssigned}
                         isAdmin={isAdmin}
-                        isConfirmedSection={false}
                         currentStatus={row.attendanceStatus}
                         whatsappUrl={whatsapp}
                         onOpenDetails={onOpenDetails ? () => onOpenDetails(row.id, player) : undefined}
@@ -1972,7 +1738,6 @@ function UnifiedMatchRoster({
                         team={row.team}
                         teamsAssigned={teamsAssigned}
                         isAdmin={isAdmin}
-                        isConfirmedSection={false}
                         currentStatus={row.attendanceStatus}
                         whatsappUrl={whatsapp}
                         onOpenDetails={onOpenDetails ? () => onOpenDetails(row.id, player) : undefined}
@@ -2028,7 +1793,6 @@ function UnifiedMatchRoster({
                         team={existingRow?.team}
                         teamsAssigned={teamsAssigned}
                         isAdmin={isAdmin}
-                        isConfirmedSection={false}
                         currentStatus={existingRow?.attendanceStatus}
                         whatsappUrl={whatsapp}
                         onOpenDetails={onOpenDetails ? () => onOpenDetails(existingRow?.id, item.player) : undefined}
@@ -2074,92 +1838,6 @@ function UnifiedMatchRoster({
         </table>
       </div>
     </div>
-  );
-}
-
-function TeamAssignmentBoard({
-  rows,
-  players,
-  allMatchPlayers,
-  standings,
-  match,
-  monthlyPayments,
-  onOpenDetails,
-  onMarkOut,
-  onRejoin,
-  onRemove,
-  onAssociate,
-  onAddPlayer,
-  onQuickConfirmPlayer,
-  onQuickMarkPlayerOut,
-  onQuickSetAttendanceStatus,
-  onSetAttendanceStatus,
-}: {
-  rows: MatchPlayer[];
-  players: Player[];
-  allMatchPlayers: MatchPlayer[];
-  standings: Map<string, PlayerStanding>;
-  match: Match;
-  monthlyPayments: MonthlyPayment[];
-  onOpenDetails: (rowId?: string, player?: Player) => void;
-  onMarkOut: (rowId: string) => void;
-  onRejoin: (rowId: string) => void;
-  onRemove: (rowId: string) => void;
-  onAssociate: (rowId: string) => void;
-  onAddPlayer: () => void;
-  onQuickConfirmPlayer: (player: Player) => void;
-  onQuickMarkPlayerOut: (player: Player) => void;
-  onQuickSetAttendanceStatus: (player: Player, status: MatchPlayer["attendanceStatus"]) => void;
-  onSetAttendanceStatus: (rowId: string, status: MatchPlayer["attendanceStatus"]) => void;
-}) {
-  return (
-    <UnifiedMatchRoster
-      rows={rows}
-      players={players}
-      allMatchPlayers={allMatchPlayers}
-      standings={standings}
-      match={match}
-      monthlyPayments={monthlyPayments}
-      isAdmin={true}
-      onOpenDetails={onOpenDetails}
-      onMarkOut={onMarkOut}
-      onRejoin={onRejoin}
-      onRemove={onRemove}
-      onAssociate={onAssociate}
-      onAddPlayer={onAddPlayer}
-      onQuickConfirmPlayer={onQuickConfirmPlayer}
-      onQuickMarkPlayerOut={onQuickMarkPlayerOut}
-      onQuickSetAttendanceStatus={onQuickSetAttendanceStatus}
-      onSetAttendanceStatus={onSetAttendanceStatus}
-    />
-  );
-}
-
-function PublicMatchRows({
-  rows,
-  players,
-  allMatchPlayers,
-  standings,
-  match,
-  monthlyPayments,
-}: {
-  rows: MatchPlayer[];
-  players: Player[];
-  allMatchPlayers: MatchPlayer[];
-  standings: Map<string, PlayerStanding>;
-  match: Match;
-  monthlyPayments: MonthlyPayment[];
-}) {
-  return (
-    <UnifiedMatchRoster
-      rows={rows}
-      players={players}
-      allMatchPlayers={allMatchPlayers}
-      standings={standings}
-      match={match}
-      monthlyPayments={monthlyPayments}
-      isAdmin={false}
-    />
   );
 }
 
@@ -2236,7 +1914,7 @@ function AssociatePlayerModal({
   const filtered = candidates.filter((player) => !normalizedQuery || `${player.name} ${player.nickname}`.toLocaleLowerCase("es-CL").includes(normalizedQuery));
   const playedMatches = (player: Player) => matchPlayers.filter((item) =>
     item.attendanceStatus === "confirmed" &&
-    (item.playerId === player.id || findKnownPlayer(candidates, item.name)?.id === player.id),
+    (item.playerId === player.id || findPlayerByAlias(candidates, item.name)?.id === player.id),
   ).length;
 
   return (
@@ -2579,7 +2257,7 @@ function MatchHero({
   const pointsA = teamRankingTotal(rows, players, standings, "A");
   const pointsB = teamRankingTotal(rows, players, standings, "B");
   const confirmed = summary.confirmedCount;
-  const squadTarget = isRoyal ? ROYAL_SQUAD_TARGET : (match.squadTarget ?? SQUAD_TARGET);
+  const squadTarget = squadTargetFor(match);
   const missing = Math.max(squadTarget - confirmed, 0);
 
   return (
@@ -3174,7 +2852,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
   const closingRosterRef = useRef(false);
   const closeReturnFocusRef = useRef<HTMLDivElement>(null);
   const closeRouter = useRouter();
-  const standings = useMemo(() => buildPlayerStandings(data), [data]);
+  const standings = useMemo(() => buildStandingsMap(data), [data]);
 
   const [prevRowsKey, setPrevRowsKey] = useState({ initialData, id });
   if (prevRowsKey.initialData !== initialData || prevRowsKey.id !== id) {
@@ -3185,7 +2863,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
   if (!match) return <PageTitle title="Partido no encontrado" description="No existe en la base de datos." />;
   const currentMatch = match;
   const isRoyal = currentMatch.matchFormat === "rey_de_la_cancha";
-  const squadTarget = isRoyal ? ROYAL_SQUAD_TARGET : (currentMatch.squadTarget ?? (currentMatch.matchFormat === "7x7" ? 14 : SQUAD_TARGET));
+  const squadTarget = squadTargetFor(currentMatch);
   const { previous, next } = adjacentMatches(data.matches, currentMatch.id);
   const matchTeams = data.matchTeams.filter((team) => team.matchId === currentMatch.id).sort((a, b) => a.seq - b.seq);
   const matchGames = data.matchGames.filter((game) => game.matchId === currentMatch.id);
@@ -3213,13 +2891,17 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
     persistRows(nextRows);
   }
 
-  function markRowAsOut(rowId: string) {
-    const nextRows = rows.map((row) => (
-      row.id === rowId
-        ? { ...row, attendanceStatus: "out" as AttendanceStatus, team: "none" as Team, paymentStatus: "paid" as PaymentStatus, amountDue: 0, updatedAt: new Date().toISOString() }
-        : row
-    ));
-    persistRows(nextRows);
+  function applyAttendanceToRow(row: MatchPlayer, status: AttendanceStatus, monthly: boolean, nextOrder: number, now: string): MatchPlayer {
+    const isOut = status === "out";
+    return {
+      ...row,
+      attendanceStatus: status,
+      team: isOut ? "none" : row.team,
+      paymentStatus: isOut || monthly ? "paid" : row.paymentStatus,
+      amountDue: isOut || monthly ? 0 : (row.amountDue || PER_MATCH_AMOUNT),
+      whatsappOrder: isOut || status === "maybe" ? 0 : (row.whatsappOrder || nextOrder),
+      updatedAt: now,
+    };
   }
 
   function setAttendanceStatus(rowId: string, status: AttendanceStatus) {
@@ -3228,31 +2910,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
     const now = new Date().toISOString();
     const monthly = isMonthlyMatchRow(current, data.players, currentMatch.monthKey, data.monthlyPayments);
     const nextOrder = Math.max(0, ...rows.map((r) => r.whatsappOrder || 0)) + 1;
-
-    const nextRows = rows.map((row) => (
-      row.id === rowId
-        ? {
-            ...row,
-            attendanceStatus: status,
-            team: status === "out" ? ("none" as Team) : row.team,
-            paymentStatus: status === "out" ? ("paid" as PaymentStatus) : (monthly ? ("paid" as PaymentStatus) : row.paymentStatus),
-            amountDue: status === "out" ? 0 : (monthly ? 0 : (row.amountDue || PER_MATCH_AMOUNT)),
-            whatsappOrder: status === "out" ? 0 : (row.whatsappOrder || nextOrder),
-            updatedAt: now,
-          }
-        : row
-    ));
-    persistRows(nextRows);
-  }
-
-  function rejoinPlayer(rowId: string) {
-    const nextOrder = Math.max(0, ...rows.map((row) => row.whatsappOrder || 0)) + 1;
-    const nextRows = rows.map((row) => (
-      row.id === rowId
-        ? { ...row, attendanceStatus: "confirmed" as AttendanceStatus, whatsappOrder: row.whatsappOrder || nextOrder, updatedAt: new Date().toISOString() }
-        : row
-    ));
-    persistRows(nextRows);
+    persistRows(rows.map((row) => (row.id === rowId ? applyAttendanceToRow(row, status, monthly, nextOrder, now) : row)));
   }
 
   function buildMatchPlayerRow(player: Player): MatchPlayer {
@@ -3276,87 +2934,14 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
     };
   }
 
-  function quickConfirmPlayer(player: Player) {
-    const existing = rows.find((r) => matchRowBelongsToPlayer(r, player, data.players));
-    let nextRows: MatchPlayer[];
-    if (existing) {
-      nextRows = rows.map((row) => (
-        row.id === existing.id
-          ? { ...row, attendanceStatus: "confirmed" as AttendanceStatus, updatedAt: new Date().toISOString() }
-          : row
-      ));
-    } else {
-      nextRows = [...rows, buildMatchPlayerRow(player)];
-    }
-    persistRows(nextRows);
-  }
-
-  function quickMarkPlayerOut(player: Player) {
-    const existing = rows.find((r) => matchRowBelongsToPlayer(r, player, data.players));
-    const now = new Date().toISOString();
-    let nextRows: MatchPlayer[];
-    if (existing) {
-      nextRows = rows.map((row) => (
-        row.id === existing.id
-          ? { ...row, attendanceStatus: "out" as AttendanceStatus, team: "none" as Team, paymentStatus: "paid" as PaymentStatus, amountDue: 0, updatedAt: now }
-          : row
-      ));
-    } else {
-      const outRow: MatchPlayer = {
-        id: newId("mp"),
-        matchId: currentMatch.id,
-        playerId: player.id,
-        name: player.name,
-        phone: player.phone,
-        attendanceStatus: "out",
-        paymentStatus: "paid",
-        amountDue: 0,
-        amountPaid: 0,
-        note: "",
-        team: "none",
-        whatsappOrder: 0,
-        createdAt: now,
-        updatedAt: now,
-      };
-      nextRows = [...rows, outRow];
-    }
-    persistRows(nextRows);
-  }
-
   function quickSetAttendanceStatus(player: Player, status: AttendanceStatus) {
     const existing = rows.find((r) => matchRowBelongsToPlayer(r, player, data.players));
     const now = new Date().toISOString();
     const monthly = isPlayerMonthlyForMonth(player.id, currentMatch.monthKey, data.players, data.monthlyPayments);
     const nextOrder = Math.max(0, ...rows.map((r) => r.whatsappOrder || 0)) + 1;
-
-    let nextRows: MatchPlayer[];
-    if (existing) {
-      nextRows = rows.map((row) => (
-        row.id === existing.id
-          ? {
-              ...row,
-              attendanceStatus: status,
-              team: status === "out" ? ("none" as Team) : row.team,
-              paymentStatus: status === "out" ? ("paid" as PaymentStatus) : (monthly ? ("paid" as PaymentStatus) : row.paymentStatus),
-              amountDue: status === "out" ? 0 : (monthly ? 0 : (row.amountDue || PER_MATCH_AMOUNT)),
-              whatsappOrder: status === "out" || status === "maybe" ? 0 : (row.whatsappOrder || nextOrder),
-              updatedAt: now,
-            }
-          : row
-      ));
-    } else {
-      const baseRow = buildMatchPlayerRow(player);
-      const newRow: MatchPlayer = {
-        ...baseRow,
-        attendanceStatus: status,
-        team: "none",
-        paymentStatus: status === "out" ? "paid" : baseRow.paymentStatus,
-        amountDue: status === "out" ? 0 : baseRow.amountDue,
-        whatsappOrder: status === "out" || status === "maybe" ? 0 : nextOrder,
-        updatedAt: now,
-      };
-      nextRows = [...rows, newRow];
-    }
+    const nextRows = existing
+      ? rows.map((row) => (row.id === existing.id ? applyAttendanceToRow(row, status, monthly, nextOrder, now) : row))
+      : [...rows, applyAttendanceToRow(buildMatchPlayerRow(player), status, monthly, nextOrder, now)];
     persistRows(nextRows);
   }
 
@@ -3640,7 +3225,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
         standings={standings}
         isAdmin={isAdmin}
         onSave={save}
-        onEdit={() => setEditingMatch({ date: currentMatch.date, time: currentMatch.time, location: currentMatch.location, matchFormat: currentMatch.matchFormat, squadTarget: currentMatch.squadTarget ?? 12 })}
+        onEdit={() => setEditingMatch({ date: currentMatch.date, time: currentMatch.time, location: currentMatch.location, matchFormat: currentMatch.matchFormat, squadTarget: squadTargetFor(currentMatch) })}
         isPending={isPending}
         previous={previous}
         next={next}
@@ -3689,26 +3274,26 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
             </div>
             <div className="space-y-1">
               <p className="text-sm font-medium text-(--muted)">Formato</p>
-              <div className="inline-flex rounded-md border border-(--border) bg-white/[0.04] p-1 text-sm font-bold">
-                <button
-                  type="button"
-                  onClick={() => setEditingMatch({ ...editingMatch, matchFormat: "clasico" })}
-                  className={`rounded px-3 py-1.5 transition ${editingMatch.matchFormat === "clasico" ? "bg-(--green) text-black" : "text-(--muted) hover:text-white"}`}
-                >
-                  Clasico (2 equipos)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingMatch({ ...editingMatch, matchFormat: "rey_de_la_cancha" })}
-                  className={`rounded px-3 py-1.5 transition ${editingMatch.matchFormat === "rey_de_la_cancha" ? "bg-(--green) text-black" : "text-(--muted) hover:text-white"}`}
-                >
-                  Rey de la Cancha (3 equipos)
-                </button>
+              <div className="inline-flex flex-wrap rounded-md border border-(--border) bg-white/[0.04] p-1 text-sm font-bold">
+                {([
+                  ["7x7", "7x7 (14)", 14],
+                  ["clasico", "6x6 Clasico (12)", 12],
+                  ["rey_de_la_cancha", "Rey de la Cancha (3 eq)", 18],
+                ] as const).map(([format, label, defaultTarget]) => (
+                  <button
+                    key={format}
+                    type="button"
+                    onClick={() => setEditingMatch({ ...editingMatch, matchFormat: format, squadTarget: defaultTarget })}
+                    className={`rounded px-3 py-1.5 transition ${editingMatch.matchFormat === format ? "bg-(--green) text-black" : "text-(--muted) hover:text-white"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
               {editingMatch.matchFormat === "rey_de_la_cancha" && currentMatch.matchFormat !== "rey_de_la_cancha" ? (
                 <p className="text-xs text-(--gold)">Se van a crear 3 equipos nuevos y se va a repartir a los jugadores confirmados por ranking. Podras renombrar los equipos y mover jugadores despues de guardar.</p>
               ) : null}
-              {editingMatch.matchFormat === "clasico" && currentMatch.matchFormat === "rey_de_la_cancha" ? (
+              {editingMatch.matchFormat !== "rey_de_la_cancha" && currentMatch.matchFormat === "rey_de_la_cancha" ? (
                 <p className="text-xs text-(--gold)">Los equipos y juegos de Rey de la Cancha ya registrados quedan guardados pero dejan de mostrarse; el partido vuelve a usar equipos Rojo/Amarillo.</p>
               ) : null}
             </div>
@@ -3732,7 +3317,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
                     <p className="text-xs font-black uppercase tracking-wide">Partido terminado</p>
                   </div>
                   <p className={`mt-1 text-xl font-black ${result.winner === "A" ? "text-(--red)" : result.winner === "B" ? "text-(--gold)" : "text-white"}`}>
-                    {result.winner === "draw" ? "Empate" : `Ganó el equipo ${teamLabel(result.winner)}`}
+                    {result.winner === "draw" ? "Empate" : `Ganó el equipo ${TEAM_NAME[result.winner]}`}
                   </p>
                 </div>
                 {isAdmin ? (
@@ -3824,35 +3409,23 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
             <Button variant="secondary" onClick={() => window.location.reload()}>Recargar partido</Button>
           </div>
         ) : null}
-        {isAdmin ? (
-          <TeamAssignmentBoard
-            rows={rows}
-            players={data.players}
-            allMatchPlayers={data.matchPlayers}
-            standings={standings}
-            match={currentMatch}
-            monthlyPayments={data.monthlyPayments}
-            onOpenDetails={openDetails}
-            onMarkOut={markRowAsOut}
-            onRejoin={rejoinPlayer}
-            onRemove={removeRow}
-            onAddPlayer={() => setShowAddPlayer(true)}
-            onAssociate={setAssociatingRowId}
-            onQuickConfirmPlayer={quickConfirmPlayer}
-            onQuickMarkPlayerOut={quickMarkPlayerOut}
-            onQuickSetAttendanceStatus={quickSetAttendanceStatus}
-            onSetAttendanceStatus={setAttendanceStatus}
-          />
-        ) : (
-          <PublicMatchRows
-            rows={rows}
-            players={data.players}
-            allMatchPlayers={data.matchPlayers}
-            standings={standings}
-            match={currentMatch}
-            monthlyPayments={data.monthlyPayments}
-          />
-        )}
+        <UnifiedMatchRoster
+          rows={rows}
+          players={data.players}
+          allMatchPlayers={data.matchPlayers}
+          standings={standings}
+          match={currentMatch}
+          monthlyPayments={data.monthlyPayments}
+          isAdmin={isAdmin}
+          {...(isAdmin ? {
+            onOpenDetails: openDetails,
+            onRemove: removeRow,
+            onAddPlayer: () => setShowAddPlayer(true),
+            onAssociate: setAssociatingRowId,
+            onQuickSetAttendanceStatus: quickSetAttendanceStatus,
+            onSetAttendanceStatus: setAttendanceStatus,
+          } : {})}
+        />
       </Card>
 
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -3988,7 +3561,7 @@ export function PaymentsPage({ initialData }: InitialDataProps) {
   const [error, setError] = useState("");
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
   const [editingGuestName, setEditingGuestName] = useState<string | null>(null);
-  const cutoff = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const cutoff = todayInSantiago();
   const month = cutoff.slice(0, 7);
   const [planYear, setPlanYear] = useState(() => Number(month.slice(0, 4)));
   const [rosterMonth, setRosterMonth] = useState(month);
@@ -4015,7 +3588,7 @@ export function PaymentsPage({ initialData }: InitialDataProps) {
 
   function markPaid(row: MatchPlayer) {
     const updated = { ...row, paymentStatus: "paid" as const, amountPaid: row.amountDue, updatedAt: new Date().toISOString() };
-    markMatchPlayerPaidAction(row.id)
+    setMatchPlayerPaymentStatusAction(row.id, "paid")
       .then(() => commit({ ...data, matchPlayers: data.matchPlayers.map((item) => (item.id === row.id ? updated : item)) }))
       .catch((err) => setError(err instanceof Error ? err.message : "No se pudo marcar como pagado."));
   }
@@ -4083,31 +3656,7 @@ export function PaymentsPage({ initialData }: InitialDataProps) {
     const updated = { ...editingPlayer, ...patch, updatedAt: new Date().toISOString() };
     savePlayerAction(updated, editingGuestName || undefined)
       .then(() => {
-        let nextData = upsertPlayer(data, updated);
-        if (editingGuestName) {
-          nextData = {
-            ...nextData,
-            matchPlayers: nextData.matchPlayers.map((mp) => {
-              if (mp.playerId === null || mp.playerId === undefined) {
-                if (mp.name.toLowerCase() === editingGuestName.toLowerCase()) {
-                  return { ...mp, playerId: updated.id, name: updated.name, updatedAt: updated.updatedAt };
-                }
-              }
-              return mp;
-            }),
-          };
-        } else {
-          nextData = {
-            ...nextData,
-            matchPlayers: nextData.matchPlayers.map((mp) => {
-              if (mp.playerId === updated.id) {
-                return { ...mp, name: updated.name, updatedAt: updated.updatedAt };
-              }
-              return mp;
-            }),
-          };
-        }
-        commit(nextData);
+        commit(syncSavedPlayer(data, updated, editingGuestName || undefined));
         setEditingPlayer(null);
         setEditingGuestName(null);
       })
@@ -4411,15 +3960,6 @@ function recentMonthKeys(count: number) {
   return keys;
 }
 
-function normalizeName(value: string) {
-  return value
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
 function matchDateLabel(date: string) {
   const parsed = new Date(`${date}T12:00:00`);
   return `${parsed.getDate()} ${MONTH_ABBR[parsed.getMonth()].toLowerCase()}`;
@@ -4592,16 +4132,7 @@ export function PlayersPage({ initialData }: InitialDataProps) {
     const updated = { ...editingPlayer, ...patch, updatedAt: new Date().toISOString() };
     savePlayerAction(updated)
       .then(() => {
-        const nextData = {
-          ...upsertPlayer(data, updated),
-          matchPlayers: data.matchPlayers.map((mp) => {
-            if (mp.playerId === updated.id) {
-              return { ...mp, name: updated.name, updatedAt: updated.updatedAt };
-            }
-            return mp;
-          }),
-        };
-        commit(nextData);
+        commit(syncSavedPlayer(data, updated));
         setEditingPlayer(null);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "No se pudo guardar el jugador."));
@@ -5022,11 +4553,6 @@ type PlayerMonthSummary = {
   lastPaidOn?: string;
 };
 
-function todayInSantiago() {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
-  return `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}-${parts.find((part) => part.type === "day")?.value}`;
-}
-
 function monthTitle(monthKey: string) {
   const label = monthLabel(monthKey);
   return label.charAt(0).toUpperCase() + label.slice(1);
@@ -5278,7 +4804,7 @@ export function PlayerDetailPage({
   if (!player) return <PageTitle title="Jugador no encontrado" description="No existe en la base de datos." />;
 
   const stats = computePlayerStats(player, data);
-  const standings = buildPlayerStandings(data);
+  const standings = buildStandingsMap(data);
   const standing = standings.get(player.id) ?? standings.get(player.name.toLowerCase());
   const history = data.matches.map((match) => ({
     match,
@@ -5552,16 +5078,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
     const updated = { ...editingPlayer, ...patch, updatedAt: new Date().toISOString() };
     savePlayerAction(updated)
       .then(() => {
-        const nextData = {
-          ...upsertPlayer(data, updated),
-          matchPlayers: data.matchPlayers.map((mp) => {
-            if (mp.playerId === updated.id) {
-              return { ...mp, name: updated.name, updatedAt: updated.updatedAt };
-            }
-            return mp;
-          }),
-        };
-        commit(nextData);
+        commit(syncSavedPlayer(data, updated));
         setEditingPlayer(null);
         setError("");
       })
@@ -5569,196 +5086,29 @@ export function StandingsPage({ initialData }: InitialDataProps) {
   }
 
   function handleShare() {
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const rowHeight = 48;
-    const headerHeight = 110;
-    const footerHeight = 50;
-    const canvasWidth = 600;
-    const canvasHeight = headerHeight + (filteredStandings.length * rowHeight) + footerHeight;
-
-    canvas.width = canvasWidth;
-    canvas.height = canvasHeight;
-
-    // Draw background gradient
-    const grad = ctx.createLinearGradient(0, 0, 0, canvasHeight);
-    grad.addColorStop(0, "#05110e");
-    grad.addColorStop(1, "#0d2720");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-
-    // Draw header branding
-    ctx.fillStyle = "#12d69a";
-    ctx.font = "black 28px sans-serif";
-    ctx.fillText("SIFUP", 30, 48);
-
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 16px sans-serif";
-    ctx.fillText("Tabla Viva de los Martes", 30, 75);
-
-    ctx.fillStyle = "#70a090";
-    ctx.font = "600 12px sans-serif";
-    ctx.fillText("RANKING OFICIAL", 30, 95);
-
-    // Draw date
-    const dateStr = new Date().toLocaleDateString("es-CL", { day: "numeric", month: "long", year: "numeric" });
-    ctx.textAlign = "right";
-    ctx.fillText(dateStr, canvasWidth - 30, 95);
-    ctx.textAlign = "left";
-
-    // Table Headers
-    let y = headerHeight;
-    ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
-    ctx.fillRect(0, y, canvasWidth, 32);
-
-    ctx.fillStyle = "#70a090";
-    ctx.font = "bold 11px sans-serif";
-    ctx.fillText("#", 30, y + 20);
-    ctx.fillText("JUGADOR", 65, y + 20);
-    ctx.textAlign = "center";
-    ctx.fillText("PTS", 370, y + 20);
-    ctx.fillText("PJ", 430, y + 20);
-    ctx.fillText("RACHA", 510, y + 20);
-    ctx.textAlign = "left";
-
-    y += 32;
-
-    // Draw rows
-    filteredStandings.forEach((row, index) => {
-      // Row background
-      if (index % 2 === 1) {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.02)";
-        ctx.fillRect(0, y, canvasWidth, rowHeight);
-      }
-
-      // Rank
-      ctx.fillStyle = index < 3 ? "#eab308" : "#70a090";
-      ctx.font = "black 14px sans-serif";
-      ctx.fillText(String(index + 1), 30, y + 28);
-
-      // Initials Bubble
-      const isGalleta = row.plan !== "monthly";
-      const bubbleColor = isGalleta ? "#64748b" : (index < 3 ? "#eab308" : "#12d69a");
-      ctx.fillStyle = bubbleColor;
-      ctx.beginPath();
-      ctx.arc(80, y + 24, 16, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Initials Text
-      ctx.fillStyle = isGalleta ? "#ffffff" : "#05110e";
-      ctx.font = "black 11px sans-serif";
-      ctx.textAlign = "center";
-      const initials = row.shortName ? row.shortName.toUpperCase() : row.player.slice(0, 2).toUpperCase();
-      ctx.fillText(initials, 80, y + 28);
-      ctx.textAlign = "left";
-
-      // Player Name
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 14px sans-serif";
-      const displayName = row.player + (row.isGoalkeeper ? " 🧤" : "");
-      ctx.fillText(displayName, 110, y + 20);
-
-      // Nickname / Plan
-      ctx.fillStyle = "#70a090";
-      ctx.font = "500 11px sans-serif";
-      const subText = `${row.nickname || (row.plan === "monthly" ? "Oficial" : "Galleta")}`;
-      ctx.fillText(subText, 110, y + 36);
-
-      // Stats
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#eab308";
-      ctx.font = "black 16px sans-serif";
-      ctx.fillText(String(row.points), 370, y + 28);
-
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 13px sans-serif";
-      ctx.fillText(String(row.played), 430, y + 28);
-
-      // Draw form circles
-      let cx = 510 - 28;
-      last5Matches.forEach((match) => {
+    const rows = filteredStandings.map((row) => ({
+      player: row.player,
+      nickname: row.nickname,
+      plan: row.plan,
+      shortName: row.shortName,
+      isGoalkeeper: row.isGoalkeeper,
+      points: row.points,
+      played: row.played,
+      form: last5Matches.map((match): FormResult => {
         const mp = data.matchPlayers.find(
-          (rowMp) => rowMp.matchId === match.id &&
+          (rowMp) =>
+            rowMp.matchId === match.id &&
             (rowMp.playerId === row.id || rowMp.name === row.player) &&
-            rowMp.attendanceStatus === "confirmed"
+            rowMp.attendanceStatus === "confirmed",
         );
-        if (!mp || mp.team === "none") {
-          // Hollow circle
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.arc(cx, y + 24, 5, 0, Math.PI * 2);
-          ctx.stroke();
-        } else {
-          const result = data.results.find((r) => r.matchId === match.id);
-          if (!result) {
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.arc(cx, y + 24, 5, 0, Math.PI * 2);
-            ctx.stroke();
-          } else if (result.winner === "draw") {
-            // Gray circle
-            ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
-            ctx.beginPath();
-            ctx.arc(cx, y + 24, 5, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            const win = result.winner === mp.team;
-            ctx.fillStyle = win ? "#12d69a" : "#ef4444";
-            ctx.beginPath();
-            ctx.arc(cx, y + 24, 5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-        cx += 14;
-      });
-
-      ctx.textAlign = "left";
-
-      // Separator line
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(30, y + rowHeight);
-      ctx.lineTo(canvasWidth - 30, y + rowHeight);
-      ctx.stroke();
-
-      y += rowHeight;
-    });
-
-    // Draw footer
-    ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
-    ctx.font = "500 11px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("Generado en sifup.vercel.app", canvasWidth / 2, y + 30);
-
-    // Share / Download
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const file = new File([blob], "sifup-ranking.png", { type: "image/png" });
-      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-        navigator.share({
-          files: [file],
-          title: "Ranking SIFUP",
-          text: `Tabla de los martes generada el ${dateStr}`,
-        }).catch((err) => {
-          console.error("Error al compartir:", err);
-          triggerDownload(canvas);
-        });
-      } else {
-        triggerDownload(canvas);
-      }
-    }, "image/png");
-  }
-
-  function triggerDownload(canvas: HTMLCanvasElement) {
-    const link = document.createElement("a");
-    link.download = `sifup-ranking-${new Date().toISOString().slice(0, 10)}.png`;
-    link.href = canvas.toDataURL("image/png");
-    link.click();
+        if (!mp || mp.team === "none") return "none";
+        const result = data.results.find((r) => r.matchId === match.id);
+        if (!result) return "none";
+        if (result.winner === "draw") return "draw";
+        return result.winner === mp.team ? "win" : "loss";
+      }),
+    }));
+    downloadStandingsImage(rows).catch((err) => setError(err instanceof Error ? err.message : "No se pudo compartir la imagen."));
   }
 
   return (
@@ -5874,7 +5224,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
                 >
                   <div className="flex flex-col gap-0.5">
                     <strong className="text-sm font-bold text-white">
-                      {result.winner === "draw" ? "Empate" : `Ganó el equipo ${teamLabel(result.winner)}`}
+                      {result.winner === "draw" ? "Empate" : `Ganó el equipo ${TEAM_NAME[result.winner]}`}
                     </strong>
                     <span className="text-[11px] text-(--muted) font-medium">
                       {index === 0 ? "Semana pasada" : `Hace ${index + 1} semanas`}
@@ -6054,7 +5404,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
   const currentMatch = match;
   const isLocked = currentMatch.status === "roster_locked";
 
-  const standings = buildPlayerStandings(data);
+  const standings = buildStandingsMap(data);
 
   if (currentMatch.matchFormat === "rey_de_la_cancha") {
     const matchTeams = data.matchTeams.filter((team) => team.matchId === currentMatch.id).sort((a, b) => a.seq - b.seq);
@@ -6158,7 +5508,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
   }
 
   const confirmedRows = rows.filter((r) => r.attendanceStatus === "confirmed");
-  const squadTarget = currentMatch.squadTarget ?? SQUAD_TARGET;
+  const squadTarget = squadTargetFor(currentMatch);
   const openSlots = Math.max(squadTarget - confirmedRows.length, 0);
   const galletaRows = sortByWhatsappOrder(rows.filter((row) => (row.attendanceStatus === "galleta" || row.attendanceStatus === "waitlist") && !row.note.toLowerCase().includes("banca")));
   const playableGalletas = galletaRows.slice(0, openSlots);

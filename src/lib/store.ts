@@ -1,5 +1,80 @@
 import type { Match, MatchPlayer, MatchResult, MonthlyPayment, Player, SifupData } from "./types";
-import { MONTHLY_AMOUNT, PER_MATCH_AMOUNT, ROYAL_SQUAD_TARGET, SQUAD_TARGET } from "./sifup-constants";
+import { MONTHLY_AMOUNT, PER_MATCH_AMOUNT, squadTargetFor } from "./sifup-constants";
+import { currentMonthKey } from "./sifup-date";
+import { cleanPlayerName } from "./parser";
+
+export { currentMonthKey };
+
+export function normalizeName(value: string) {
+  return cleanPlayerName(value)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+const PITI_ALIASES = ["piti", "pituto", "cristopher"];
+
+export function findPlayerByAlias(players: Player[], name: string): Player | undefined {
+  const clean = name.trim().toLowerCase();
+  const normalized = clean === "wictor" ? "victor" : clean;
+
+  if (PITI_ALIASES.includes(clean)) {
+    const found = players.find(
+      (player) =>
+        PITI_ALIASES.includes(player.name.toLowerCase()) ||
+        PITI_ALIASES.includes(player.nickname.toLowerCase()),
+    );
+    if (found) return found;
+  }
+
+  return players.find((player) => {
+    const aliases = [player.name, ...player.nickname.split(/[|,/]/)].map((alias) => alias.trim().toLowerCase());
+    return aliases.includes(clean) || aliases.includes(normalized);
+  });
+}
+
+export function playerForMatchRow(row: Pick<MatchPlayer, "playerId" | "name">, players: Player[]): Player | undefined {
+  return players.find((player) => player.id === row.playerId) ?? findPlayerByAlias(players, row.name);
+}
+
+export function matchRowBelongsToPlayer(row: Pick<MatchPlayer, "playerId" | "name">, player: Player, players: Player[]): boolean {
+  return row.playerId === player.id || playerForMatchRow(row, players)?.id === player.id;
+}
+
+export function isMonthlyMatchRow(row: Pick<MatchPlayer, "playerId" | "name" | "note">, players: Player[], monthKey: string, monthlyPayments: MonthlyPayment[]): boolean {
+  // Roster is canonical when the player is known; the "mensualidad" note is only
+  // a fallback for unresolved rows (avoids a stale note faking a MENSUAL badge).
+  const player = playerForMatchRow(row, players);
+  if (player) return isPlayerMonthlyForMonth(player.id, monthKey, players, monthlyPayments);
+  return row.note.toLowerCase().includes("mensualidad");
+}
+
+export function sortRowsMonthlyFirst(rows: MatchPlayer[], players: Player[], monthKey: string, monthlyPayments: MonthlyPayment[]) {
+  return [...rows].sort((a, b) => {
+    const monthlyA = isMonthlyMatchRow(a, players, monthKey, monthlyPayments) ? 0 : 1;
+    const monthlyB = isMonthlyMatchRow(b, players, monthKey, monthlyPayments) ? 0 : 1;
+    if (monthlyA !== monthlyB) return monthlyA - monthlyB;
+    return whatsappOrderFor(a) - whatsappOrderFor(b) || a.name.localeCompare(b.name);
+  });
+}
+
+export function syncSavedPlayer(data: SifupData, updated: Player, guestName?: string): SifupData {
+  const nextData = upsertPlayer(data, updated);
+  return {
+    ...nextData,
+    matchPlayers: nextData.matchPlayers.map((mp) => {
+      if (guestName && mp.playerId == null && mp.name.toLowerCase() === guestName.toLowerCase()) {
+        return { ...mp, playerId: updated.id, name: updated.name, updatedAt: updated.updatedAt };
+      }
+      if (mp.playerId === updated.id) {
+        return { ...mp, name: updated.name, updatedAt: updated.updatedAt };
+      }
+      return mp;
+    }),
+  };
+}
 
 export function newId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -89,7 +164,7 @@ export function rosterWaitlistRows<Row extends RosterCloseRow>(rows: Row[]) {
 }
 
 export function rosterCloseProposal(match: Pick<Match, "id" | "status" | "matchFormat" | "squadTarget">, rows: RosterCloseRow[]) {
-  const squadTarget = match.matchFormat === "rey_de_la_cancha" ? ROYAL_SQUAD_TARGET : (match.squadTarget ?? (match.matchFormat === "7x7" ? 14 : SQUAD_TARGET));
+  const squadTarget = squadTargetFor(match);
   const matchRows = rows.filter((row) => row.matchId === match.id);
   const confirmedIds = matchRows.filter((row) => row.attendanceStatus === "confirmed").map((row) => row.id).sort();
   const waiting = rosterWaitlistRows(matchRows);
@@ -197,10 +272,6 @@ export function formatCurrency(value: number) {
     currency: "CLP",
     maximumFractionDigits: 0,
   }).format(value);
-}
-
-export function currentMonthKey() {
-  return new Date().toISOString().slice(0, 7);
 }
 
 export function shiftMonthKey(key: string, delta: number) {

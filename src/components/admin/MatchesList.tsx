@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { matchesOverview, matchStatusLabels as labels } from "@/lib/matches-overview";
 import { monthLabel, summarizeMatch } from "@/lib/store";
-import { SQUAD_TARGET } from "@/lib/sifup-constants";
+import { squadTargetFor } from "@/lib/sifup-constants";
 import type { Match, SifupData } from "@/lib/types";
 
 function Status({ match }: { match: Match }) {
@@ -21,7 +21,7 @@ export function MatchesList({ data, today }: { data: SifupData; today: string })
       <p className="mt-2 break-words text-sm text-slate-200">{next.time} · {next.location || "Cancha por definir"}</p>
       <div className="mt-4"><Status match={next} /></div>
       {next.status === "open" && next.notes ? <p className="mt-3 break-words text-sm text-slate-200">{next.notes}</p> : null}
-      <p className="mt-4 font-bold text-white">{confirmed} / {next.squadTarget ?? SQUAD_TARGET} jugadores</p>
+      <p className="mt-4 font-bold text-white">{confirmed} / {squadTargetFor(next)} jugadores</p>
       <Link href={`/matches/${next.id}`} className={`mt-4 block rounded-lg bg-emerald-200 px-4 py-3 text-center font-black text-emerald-950 hover:bg-emerald-100 ${focus}`}>Ver partido</Link>
     </section> : <p className="rounded-xl border border-white/15 p-5 text-(--muted)">Sin próxima fecha programada. El historial sigue disponible abajo.</p>}
     <section aria-labelledby="matches-by-month">

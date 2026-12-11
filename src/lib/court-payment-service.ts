@@ -1,7 +1,8 @@
 import "server-only";
-import { revalidatePath } from "next/cache";
 import { applyCourtPayment, applyCourtExpense, applySchedule, getSifupData } from "./repository";
 import { matchRecords, planSchedule, planCourtExpense, type ScheduleEntry, type CourtExpenseInput } from "./court-operations";
+import { courtFinanceSummary, planCourtPayment, type CourtPaymentInput } from "./court-payments";
+import { revalidateSifupViews } from "./sifup-service";
 
 export async function getMatchRecords(input: { dates: string[] }) {
   return { records: matchRecords(await getSifupData(), input.dates) };
@@ -11,7 +12,7 @@ export async function scheduleMatches(input: { entries: ScheduleEntry[]; dryRun?
   const preview = planSchedule(await getSifupData(), input.entries);
   if (input.dryRun !== false) return { dryRun: true, plan: preview };
   const plan = await applySchedule(input.entries);
-  for (const path of ["/dashboard", "/matches", "/payments", "/payments/resumen", ...plan.map(row => `/matches/${row.match.id}`)]) revalidatePath(path);
+  revalidateSifupViews(plan.map(row => row.match.id));
   const records = matchRecords(await getSifupData(), input.entries.map(row => row.date));
   for (const { match } of plan) {
     const saved = records.flatMap(row => row.matches).find(row => row.match.id === match.id)?.match;
@@ -24,12 +25,11 @@ export async function registerCourtExpense(input: CourtExpenseInput & { dryRun?:
   const preview = planCourtExpense(await getSifupData(), input);
   if (input.dryRun !== false) return { dryRun: true, ...preview };
   const plan = await applyCourtExpense(input);
-  for (const path of ["/dashboard", "/payments", "/payments/resumen"]) revalidatePath(path);
+  revalidateSifupViews();
   const saved = (await getSifupData()).clubExpenses.find(row => row.id === input.expenseId);
   if (!saved || saved.expenseDate !== plan.expense.expenseDate || saved.amount !== plan.expense.amount || saved.note !== plan.expense.note) throw new Error("Gasto no verificado; consulta antes de reintentar.");
   return { dryRun: false, unchanged: plan.unchanged, expense: saved };
 }
-import { courtFinanceSummary, planCourtPayment, type CourtPaymentInput } from "./court-payments";
 
 export async function getCourtFinances(input: { monthKey: string }) {
   return courtFinanceSummary(await getSifupData(), input.monthKey);
@@ -39,9 +39,7 @@ export async function linkCourtPayment(input: CourtPaymentInput & { dryRun?: boo
   const preview = planCourtPayment(await getSifupData(), input);
   if (input.dryRun !== false) return { dryRun: true, ...preview };
   const plan = await applyCourtPayment(input);
-  for (const path of ["/dashboard", "/matches", "/payments", "/payments/resumen", "/standings", `/matches/${plan.source.id}`, `/matches/${plan.target.id}`]) {
-    revalidatePath(path);
-  }
+  revalidateSifupViews([plan.source.id, plan.target.id]);
   // Read back the exact allocation before reporting a successful mutation.
   const data = await getSifupData();
   const saved = data.courtPayments?.find((payment) => payment.sourceMatchId === input.matchId);

@@ -267,6 +267,7 @@ test("Server Action exige permiso matches, valida decisión y revalida solo tras
   const actions = loadCloseModule("../app/actions.ts", {
     "@/lib/repository": context.repository,
     "@/lib/auth": { requirePermission: async (permission: string) => { permissions.push(permission); if (!allowed) throw new Error("fixture: sin permiso"); } },
+    "@/lib/sifup-service": { revalidateSifupViews: (id?: string) => { revalidated.push("/matches"); if (id) revalidated.push(`/matches/${id}`); } },
     "next/cache": { revalidatePath: (path: string) => revalidated.push(path) },
   }) as Pick<typeof import("../app/actions"), "closeMatchRosterAction">;
   const { match, rows } = context.state();
@@ -387,7 +388,10 @@ function closePageHarness(initialData: SifupData, action: typeof import("../app/
     },
     "react/jsx-runtime": fixtureRequire("react/jsx-runtime"),
     "@/lib/store": fixtureRequire("./store.ts"),
+    "@/lib/standings": fixtureRequire("./standings.ts"),
     "@/lib/sifup-constants": fixtureRequire("./sifup-constants.ts"),
+    "@/lib/sifup-date": fixtureRequire("./sifup-date.ts"),
+    "@/lib/matches-overview": fixtureRequire("./matches-overview.ts"),
     "@/lib/whatsapp": { teamsMessage: () => "", matchSummaryMessage: () => "" },
     "./AuthMode": { useIsAdmin: () => true },
     "next/navigation": { useRouter: () => ({ refresh: () => { refreshes++; } }) },

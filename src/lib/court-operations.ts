@@ -1,4 +1,5 @@
 import { validCourtDate, courtWasPlayed } from "./court-payments";
+import { DEFAULT_MATCH_FORMAT, SQUAD_TARGET } from "./sifup-constants";
 import { monthKey, weekLabel } from "./sifup-date";
 import { newMatchId } from "./store";
 import type { ClubExpense, Match, SifupData } from "./types";
@@ -26,7 +27,7 @@ export function planSchedule(data: SifupData, entries: ScheduleEntry[], now = ne
     const previous = candidates[0];
     if (previous && courtWasPlayed(data, { ...previous, status: previous.status === "suspended" ? "open" : previous.status })) throw new Error("No se puede reprogramar una fecha con actividad o resultado.");
     if ((data.courtPayments ?? []).some(payment => payment.targetMatchId === previous?.id || payment.sourceMatchId === previous?.id)) throw new Error("La fecha tiene un pago vinculado: usa el traslado de credito, no la agenda.");
-    const match: Match = { ...(previous ?? { id: newMatchId(entry.date, data.matches.map(match => match.id)), totalCost: entry.courtCost, courtPrepaid: false, matchFormat: "clasico", squadTarget: 12, createdAt: now }),
+    const match: Match = { ...(previous ?? { id: newMatchId(entry.date, data.matches.map(match => match.id)), totalCost: entry.courtCost, courtPrepaid: false, matchFormat: DEFAULT_MATCH_FORMAT, squadTarget: SQUAD_TARGET, createdAt: now }),
       ...entry, monthKey: monthKey(entry.date), weekLabel: weekLabel(entry.date), updatedAt: now };
     // Scheduling never certifies payment. Suspending an unlinked date clears only its unsupported prepaid flag.
     if (entry.status === "suspended") match.courtPrepaid = false;

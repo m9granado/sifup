@@ -1,26 +1,12 @@
 import Link from "next/link";
 import { CalendarDays, CircleDollarSign, MapPin, Medal, Trophy } from "lucide-react";
 import { getSifupData } from "@/lib/repository";
-import { SQUAD_TARGET } from "@/lib/sifup-constants";
-import { calculateRankingRecord, pointsForMatchRow } from "@/lib/standings";
-import { formatCurrency, sortByWhatsappOrder, summarizeMatch, whatsappOrderFor } from "@/lib/store";
-import type { Match, MatchPlayer, MatchResult, MatchTeam, Player, Team, Winner } from "@/lib/types";
+import { TEAM_NAME, squadTargetFor } from "@/lib/sifup-constants";
+import { buildStandings, pointsForMatchRow, standingForMatchRow, standingsLookup } from "@/lib/standings";
+import { formatCurrency, playerForMatchRow, sortByWhatsappOrder, summarizeMatch, whatsappOrderFor } from "@/lib/store";
+import type { Match, MatchPlayer, MatchResult, Player, Team, Winner } from "@/lib/types";
 
 type ResultWithMatch = { result: MatchResult; match: Match };
-type PlayerStanding = {
-  id: string;
-  player: string;
-  nickname?: string;
-  plan: Player["paymentPlan"];
-  shortName: string;
-  played: number;
-  wins: number;
-  draws: number;
-  losses: number;
-  winRate: number;
-  points: number;
-  form: string;
-};
 
 function matchTime(match: { date: string; time: string }) {
   return `${match.date} ${match.time}`;
@@ -45,12 +31,6 @@ function winnerLabel(winner: Winner) {
   return `Gano ${winner === "A" ? "Rojo" : "Amarillo"}`;
 }
 
-function rowTeamLabel(team: Team) {
-  if (team === "A") return "Rojo";
-  if (team === "B") return "Amarillo";
-  return "Sin equipo";
-}
-
 function rowTeamClasses(team: Team) {
   if (team === "A") return "border-(--red)/40 bg-(--red)/12 text-(--red)";
   if (team === "B") return "border-(--gold)/45 bg-(--gold)/12 text-(--gold)";
@@ -58,49 +38,18 @@ function rowTeamClasses(team: Team) {
 }
 
 function playerNickname(row: MatchPlayer, players: Player[]) {
-  const player = players.find((item) => item.id === row.playerId) ?? players.find((item) => item.name.toLowerCase() === row.name.toLowerCase());
-  return player?.nickname || row.name;
+  return playerForMatchRow(row, players)?.nickname || row.name;
 }
 
 function playerInitials(player: string, nickname?: string) {
   return (nickname || player).slice(0, 2).toUpperCase();
 }
 
-function buildStandings(players: Player[], matchPlayers: MatchPlayer[], results: MatchResult[], matches: Match[], teams: MatchTeam[]): PlayerStanding[] {
-  return players
-    .map((player) => {
-      const appearances = matchPlayers.filter((row) => (row.name === player.name || row.playerId === player.id) && row.attendanceStatus === "confirmed");
-      const record = calculateRankingRecord(appearances, matches, results, teams);
-
-      return {
-        id: player.id,
-        player: player.name,
-        nickname: player.nickname,
-        plan: player.paymentPlan,
-        shortName: player.shortName || "",
-        ...record,
-      };
-    })
-    .sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.played - a.played);
-}
-
-function standingsLookup(standings: PlayerStanding[]) {
-  return new Map(standings.flatMap((row, index) => {
-    const standing = { ...row, rank: index + 1 };
-    return [[row.id, standing], [row.player.toLowerCase(), standing]] as const;
-  }));
-}
-
-function standingForRow(row: MatchPlayer, players: Player[], lookup: ReturnType<typeof standingsLookup>) {
-  const player = players.find((item) => item.id === row.playerId) ?? players.find((item) => item.name.toLowerCase() === row.name.toLowerCase());
-  return lookup.get(player?.id ?? "") ?? lookup.get(row.name.toLowerCase());
-}
-
 function topConfirmedRows(rows: MatchPlayer[], players: Player[], lookup: ReturnType<typeof standingsLookup>) {
   return [...rows]
     .sort((a, b) => {
-      const standingA = standingForRow(a, players, lookup);
-      const standingB = standingForRow(b, players, lookup);
+      const standingA = standingForMatchRow(a, players, lookup);
+      const standingB = standingForMatchRow(b, players, lookup);
       const rankA = standingA?.rank ?? Number.MAX_SAFE_INTEGER;
       const rankB = standingB?.rank ?? Number.MAX_SAFE_INTEGER;
       if (rankA !== rankB) return rankA - rankB;
@@ -123,7 +72,7 @@ export default async function Page() {
   const nextMatch = upcomingMatch(data.matches, now);
   const nextMatchRows = nextMatch ? sortByWhatsappOrder(data.matchPlayers.filter((row) => row.matchId === nextMatch.id && row.attendanceStatus === "confirmed")) : [];
   const nextMatchSummary = summarizeMatch(nextMatchRows);
-  const nextMatchTarget = nextMatch?.squadTarget ?? SQUAD_TARGET;
+  const nextMatchTarget = nextMatch ? squadTargetFor(nextMatch) : squadTargetFor({});
   const nextMatchMissing = Math.max(nextMatchTarget - nextMatchSummary.confirmedCount, 0);
 
   const resultItems: ResultWithMatch[] = data.results.flatMap((result) => {
@@ -133,7 +82,7 @@ export default async function Page() {
   const lastResult = resultItems.sort((a, b) => matchTime(b.match).localeCompare(matchTime(a.match)))[0];
   const lastResultRows = lastResult ? sortByWhatsappOrder(data.matchPlayers.filter((row) => row.matchId === lastResult.match.id && row.attendanceStatus === "confirmed")) : [];
   const winner = lastResult?.result.winner;
-  const fullStandings = buildStandings(data.players, data.matchPlayers, data.results, data.matches, data.matchTeams);
+  const fullStandings = buildStandings(data);
   const standingMap = standingsLookup(fullStandings);
   const standings = fullStandings.slice(0, 5);
   const nextTopRows = topConfirmedRows(nextMatchRows, data.players, standingMap);
@@ -241,12 +190,12 @@ export default async function Page() {
               </div>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 {nextTopRows.map((row) => {
-                  const standing = standingForRow(row, data.players, standingMap);
+                  const standing = standingForMatchRow(row, data.players, standingMap);
                   return (
                     <article key={row.id} className={`rounded-lg border p-3 ${rowTeamClasses(row.team)}`}>
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-xs font-black uppercase tracking-wide">Ranking #{standing?.rank ?? "SR"}</p>
-                        <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px] font-black uppercase">{rowTeamLabel(row.team)}</span>
+                        <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px] font-black uppercase">{TEAM_NAME[row.team]}</span>
                       </div>
                       <h4 className="mt-3 truncate text-lg font-black text-white">{playerNickname(row, data.players)}</h4>
                       <p className="mt-1 text-sm font-semibold text-white/75">{standing?.points ?? 0} pts</p>
@@ -273,14 +222,14 @@ export default async function Page() {
 
             <div className="mt-4 divide-y divide-(--border)">
               {standings.map((row, index) => (
-                <article key={row.player} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+                <article key={row.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
                   <span className="w-5 text-sm font-black text-(--muted)">#{index + 1}</span>
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-(--border) bg-white/[0.06] text-sm font-black text-white">
-                    {row.shortName ? row.shortName.toUpperCase() : playerInitials(row.player, row.nickname)}
+                    {row.shortName ? row.shortName.toUpperCase() : playerInitials(row.name, row.nickname)}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="truncate text-sm font-black text-white">{row.nickname || row.player}</h3>
+                      <h3 className="truncate text-sm font-black text-white">{row.nickname || row.name}</h3>
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${row.plan === "monthly" ? "bg-(--cyan)/15 text-(--cyan)" : "bg-(--pink)/15 text-(--pink)"}`}>
                         {row.plan === "monthly" ? "Mensual" : "Galleta"}
                       </span>

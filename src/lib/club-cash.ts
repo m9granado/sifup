@@ -1,10 +1,11 @@
+import { todayInSantiago } from "./sifup-date";
 import type { SifupData } from "./types";
 
 export function clubCashSnapshot(data: SifupData, cutoff: string) {
   const movements: { id: string; date: string | null; amount: number; source: string; month?: string; kind: "monthly" | "match" | "expense"; category?: string }[] = [];
   for (const payment of [...data.monthlyPayments, ...data.matchPlayers]) {
     if (payment.amountPaid <= 0) continue;
-    const date = payment.paidDate ?? (payment.paidAt ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(payment.paidAt)) : null);
+    const date = payment.paidDate ?? (payment.paidAt ? todayInSantiago(new Date(payment.paidAt)) : null);
     const month = "monthKey" in payment ? payment.monthKey : data.matches.find(match => match.id === payment.matchId)?.date.slice(0, 7);
     movements.push({ id: payment.id, date, month, amount: payment.amountPaid, kind: "monthKey" in payment ? "monthly" : "match", source: "monthKey" in payment ? `Cuota ${payment.monthKey}` : `Galleta ${payment.matchId}` });
   }

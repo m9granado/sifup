@@ -1,12 +1,10 @@
-import { monthKey, weekLabel } from "./sifup-date";
+import { isValidIsoDate, isValidMonthKey, monthKey, weekLabel } from "./sifup-date";
 import { newMatchId } from "./store";
 import type { CourtPayment, Match, SifupData } from "./types";
 
 export type CourtPaymentInput = { expenseId: string; matchId: string; targetDate?: string };
 
-export function validCourtDate(value: string) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T12:00:00Z`)) && new Date(`${value}T12:00:00Z`).toISOString().slice(0, 10) === value;
-}
+export const validCourtDate = isValidIsoDate;
 
 export function courtWasPlayed(data: SifupData, match: Match) {
   if (match.status === "suspended") return false;
@@ -71,7 +69,7 @@ export function planCourtPayment(data: SifupData, input: CourtPaymentInput, now 
 }
 
 export function courtFinanceSummary(data: SifupData, month: string) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Mes invalido: usa YYYY-MM.");
+  if (!isValidMonthKey(month)) throw new Error("Mes invalido: usa YYYY-MM.");
   const payments = data.courtPayments ?? [];
   const expenses = data.clubExpenses.filter((expense) => expense.category === "court");
   const matches = data.matches.filter((match) => match.date.slice(0, 7) === month);

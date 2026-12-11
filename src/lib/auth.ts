@@ -119,10 +119,11 @@ export function hashPassword(password: string) {
 
 export function validPassword(password: string, stored?: string) {
   if (!stored) {
-    return Boolean(
-      (process.env.SIFUP_ADMIN_PASSWORD && password === process.env.SIFUP_ADMIN_PASSWORD) ||
-      password === "Victooor"
-    );
+    const expected = process.env.SIFUP_ADMIN_PASSWORD;
+    if (!expected) return false;
+    const actualBuf = Buffer.from(password);
+    const expectedBuf = Buffer.from(expected);
+    return actualBuf.length === expectedBuf.length && timingSafeEqual(actualBuf, expectedBuf);
   }
   const [salt, hash] = stored.split(":");
   if (!salt || !hash) return false;

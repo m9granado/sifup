@@ -1,5 +1,4 @@
 import type { AttendanceStatus, Match, MatchPlayer, PaymentStatus } from "./types";
-import { PER_MATCH_AMOUNT } from "./sifup-constants";
 
 const monthMap: Record<string, string> = {
   enero: "01",
@@ -287,8 +286,4 @@ function isListItem(line: string) {
   if (/^\s*(?:[\p{Extended_Pictographic}*•\-·]\s*\S|\d{1,2}\s*[\).\-·:]\s*\S)/u.test(line)) return true;
   if (/🍪/u.test(line)) return true;
   return false;
-}
-
-export function parseDefaultWhatsAppList(input: string) {
-  return parseWhatsAppList(input, PER_MATCH_AMOUNT);
 }

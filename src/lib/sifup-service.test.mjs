@@ -667,57 +667,18 @@ test('MCP contract: add_player_to_match.amountDue is a real zod schema — optio
   assert.equal(exactHansMatch.length, 0, 'Exact normalized name must not match Hans');
 });
 
-test('UI helper isMonthlyMatchRow (extracted from the real SifupWorkspace.tsx source, no React loaded): roster is canonical for known players; a stale "mensualidad" note only applies to unresolved rows', async () => {
-  const workspaceFile = path.join(repo, 'src/components/admin/SifupWorkspace.tsx');
-  const workspaceSource = fs.readFileSync(workspaceFile, 'utf8');
-
-  function extractFunctionSource(source, name) {
-    const marker = `function ${name}`;
-    const start = source.indexOf(marker);
-    if (start === -1) throw new Error(`function ${name} not found in ${workspaceFile}`);
-    const braceStart = source.indexOf('{', start);
-    let depth = 0;
-    let i = braceStart;
-    for (; i < source.length; i++) {
-      if (source[i] === '{') depth++;
-      else if (source[i] === '}') {
-        depth--;
-        if (depth === 0) { i++; break; }
-      }
-    }
-    return source.slice(start, i);
-  }
-
-  const factorySource = `
-    function __createIsMonthlyMatchRowForTest(findKnownPlayer, isPlayerMonthlyForMonth) {
-      ${extractFunctionSource(workspaceSource, 'playerForMatchRow')}
-      ${extractFunctionSource(workspaceSource, 'isMonthlyMatchRow')}
-      return isMonthlyMatchRow;
-    }
-    module.exports.__createIsMonthlyMatchRowForTest = __createIsMonthlyMatchRowForTest;
-  `;
-  const compiledFactory = ts.transpileModule(factorySource, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText;
-
-  const factoryModule = { exports: {} };
-  const runFactory = vm.runInThisContext(`(function(require,module,exports){${compiledFactory}\n})`, { filename: workspaceFile });
-  runFactory(() => ({}), factoryModule, factoryModule.exports);
-
-  const { service } = fixture();
+test('shared isMonthlyMatchRow: roster is canonical for known players; a stale "mensualidad" note only applies to unresolved rows', async () => {
   const previousTsLoader = serviceRequire.extensions['.ts'];
   serviceRequire.extensions['.ts'] = (loaded, filename) => loaded._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText, filename);
-  let isPlayerMonthlyForMonth;
+  let isMonthlyMatchRow;
   try {
-    isPlayerMonthlyForMonth = serviceRequire('./store').isPlayerMonthlyForMonth;
+    isMonthlyMatchRow = serviceRequire('./store').isMonthlyMatchRow;
   } finally {
     if (previousTsLoader) serviceRequire.extensions['.ts'] = previousTsLoader;
     else delete serviceRequire.extensions['.ts'];
   }
-
-  const isMonthlyMatchRow = factoryModule.exports.__createIsMonthlyMatchRowForTest(service.findKnownPlayer, isPlayerMonthlyForMonth);
 
   const players = [
     { id: 'monthly', name: 'Mensual Test', nickname: 'Mensual', paymentPlan: 'perMatch', active: true },

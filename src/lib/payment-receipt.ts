@@ -1,3 +1,5 @@
+import { isValidIsoDate } from "./sifup-date";
+
 export type PaymentReceipt = { paidDate?: string; paidAt?: string };
 
 /** Date-only stays a date. A clock time requires Z or an explicit UTC offset. */
@@ -6,8 +8,7 @@ export function parsePaymentReceipt(receivedAt: string): PaymentReceipt {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.slice(0, 4) === "0000") {
     throw new Error("receivedAt requiere una fecha real YYYY-MM-DD.");
   }
-  const calendar = new Date(`${date}T00:00:00Z`);
-  if (!Number.isFinite(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== date) {
+  if (!isValidIsoDate(date)) {
     throw new Error("Fecha de recepcion imposible.");
   }
   if (receivedAt === date) return { paidDate: date, paidAt: undefined };

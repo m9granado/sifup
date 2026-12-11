@@ -5,6 +5,7 @@ import { planSchedule, planCourtExpense, type ScheduleEntry, type CourtExpenseIn
 
 import { seedData } from "./mock-data";
 import { getSql, hasDatabaseUrl } from "./db";
+import { squadTargetFor } from "./sifup-constants";
 import { monthKey } from "./sifup-date";
 import { mergedReceipt, parsePaymentReceipt } from "./payment-receipt";
 import { planRosterClose, rosterCloseProposal, type RosterCloseChoice, type RosterCloseResult } from "./store";
@@ -315,7 +316,7 @@ export async function applySchedule(entries: ScheduleEntry[]) {
         await tx`update matches set match_time = ${match.time}, location = ${match.location}, status = ${match.status}, notes = ${match.notes}, court_cost = ${match.courtCost}, court_prepaid = ${match.courtPrepaid}, updated_at = now() where id = ${match.id}`;
       } else {
         await tx`insert into matches (id, match_date, match_time, location, status, total_cost, week_label, month_key, court_cost, court_prepaid, notes, match_format, squad_target, created_at, updated_at)
-          values (${match.id}, ${match.date}, ${match.time}, ${match.location}, ${match.status}, ${match.totalCost}, ${match.weekLabel}, ${match.monthKey}, ${match.courtCost}, false, ${match.notes}, ${match.matchFormat}, ${match.squadTarget ?? 12}, ${match.createdAt}, ${match.updatedAt})`;
+          values (${match.id}, ${match.date}, ${match.time}, ${match.location}, ${match.status}, ${match.totalCost}, ${match.weekLabel}, ${match.monthKey}, ${match.courtCost}, false, ${match.notes}, ${match.matchFormat}, ${squadTargetFor(match)}, ${match.createdAt}, ${match.updatedAt})`;
       }
     }
     return plan;
@@ -347,7 +348,7 @@ export async function applyCourtPayment(input: CourtPaymentInput) {
     const { source, target, payment } = plan;
     if (plan.createTarget) {
       await tx`insert into matches (id, match_date, match_time, location, status, total_cost, week_label, month_key, court_cost, court_prepaid, notes, match_format, squad_target, created_at, updated_at)
-        values (${target.id}, ${target.date}, ${target.time}, ${target.location}, ${target.status}, ${target.totalCost}, ${target.weekLabel}, ${target.monthKey}, ${target.courtCost}, true, ${target.notes}, ${target.matchFormat}, ${target.squadTarget ?? 12}, ${target.createdAt}, ${target.updatedAt})`;
+        values (${target.id}, ${target.date}, ${target.time}, ${target.location}, ${target.status}, ${target.totalCost}, ${target.weekLabel}, ${target.monthKey}, ${target.courtCost}, true, ${target.notes}, ${target.matchFormat}, ${squadTargetFor(target)}, ${target.createdAt}, ${target.updatedAt})`;
     }
     if (source.id !== target.id) {
       // Release a direct link inside the same transaction before suspending its
@@ -379,7 +380,7 @@ export async function saveMatchWithPlayers(match: Match, players: MatchPlayer[],
   await sql.begin(async (tx) => {
     await tx`
       insert into matches (id, match_date, match_time, location, status, total_cost, week_label, month_key, court_cost, court_prepaid, notes, match_format, squad_target, created_at, updated_at)
-      values (${match.id}, ${match.date}, ${match.time}, ${match.location}, ${match.status}, ${match.totalCost}, ${match.weekLabel}, ${match.monthKey}, ${match.courtCost}, ${match.courtPrepaid}, ${match.notes}, ${match.matchFormat}, ${match.squadTarget ?? 12}, ${match.createdAt}, ${match.updatedAt})
+      values (${match.id}, ${match.date}, ${match.time}, ${match.location}, ${match.status}, ${match.totalCost}, ${match.weekLabel}, ${match.monthKey}, ${match.courtCost}, ${match.courtPrepaid}, ${match.notes}, ${match.matchFormat}, ${squadTargetFor(match)}, ${match.createdAt}, ${match.updatedAt})
       on conflict (id) do update set
         match_date = excluded.match_date,
         match_time = excluded.match_time,
@@ -423,7 +424,7 @@ export async function saveMatch(match: Match) {
   const sql = requireDatabase();
   await sql`
     insert into matches (id, match_date, match_time, location, status, total_cost, week_label, month_key, court_cost, court_prepaid, notes, match_format, squad_target, created_at, updated_at)
-    values (${match.id}, ${match.date}, ${match.time}, ${match.location}, ${match.status}, ${match.totalCost}, ${match.weekLabel}, ${match.monthKey}, ${match.courtCost}, ${match.courtPrepaid}, ${match.notes}, ${match.matchFormat}, ${match.squadTarget ?? 12}, ${match.createdAt}, ${match.updatedAt})
+    values (${match.id}, ${match.date}, ${match.time}, ${match.location}, ${match.status}, ${match.totalCost}, ${match.weekLabel}, ${match.monthKey}, ${match.courtCost}, ${match.courtPrepaid}, ${match.notes}, ${match.matchFormat}, ${squadTargetFor(match)}, ${match.createdAt}, ${match.updatedAt})
     on conflict (id) do update set
       match_date = excluded.match_date,
       match_time = excluded.match_time,
@@ -555,15 +556,8 @@ export async function clearMatchFinalStanding(matchId: string) {
   await sql`update match_teams set final_rank = null, updated_at = now() where match_id = ${matchId}`;
 }
 
-export async function markMatchPlayerPaid(rowId: string) {
-  const sql = requireDatabase();
-  await sql`
-    update match_players
-    set payment_status = 'paid', amount_paid = amount_due,
-        paid_at = case when paid_at is null and paid_date is null and amount_due > 0 then now() else paid_at end,
-        updated_at = now()
-    where id = ${rowId}
-  `;
+export function markMatchPlayerPaid(rowId: string) {
+  return setMatchPlayerPaymentStatus(rowId, "paid");
 }
 
 export async function setMatchPlayerPaymentStatus(rowId: string, status: "paid" | "unpaid") {

@@ -211,16 +211,12 @@ function buildCanvas(input: TeamsImageInput): HTMLCanvasElement {
   return canvas;
 }
 
-export async function downloadTeamsChallengeImage(input: TeamsImageInput, fileName: string) {
-  const canvas = buildCanvas(input);
-  const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
-  if (!blob) throw new Error("No se pudo generar la imagen.");
-
-  const file = new File([blob], fileName, { type: "image/jpeg" });
+async function shareOrDownloadBlob(blob: Blob, fileName: string, title: string, text?: string) {
+  const file = new File([blob], fileName, { type: blob.type });
   const nav = navigator as Navigator & { canShare?: (data?: ShareData) => boolean };
   if (nav.canShare && nav.canShare({ files: [file] }) && navigator.share) {
     try {
-      await navigator.share({ files: [file], title: "SIFUP - Equipos" });
+      await navigator.share({ files: [file], title, ...(text ? { text } : {}) });
       return;
     } catch {
       // User cancelled the native share sheet or it failed silently; fall back to a direct download.
@@ -235,4 +231,155 @@ export async function downloadTeamsChallengeImage(input: TeamsImageInput, fileNa
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+export async function downloadTeamsChallengeImage(input: TeamsImageInput, fileName: string) {
+  const canvas = buildCanvas(input);
+  const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+  if (!blob) throw new Error("No se pudo generar la imagen.");
+  await shareOrDownloadBlob(blob, fileName, "SIFUP - Equipos");
+}
+
+export type StandingsImageRow = {
+  player: string;
+  nickname: string;
+  plan: "monthly" | "perMatch";
+  shortName: string;
+  isGoalkeeper: boolean;
+  points: number;
+  played: number;
+  form: FormResult[];
+};
+
+export async function downloadStandingsImage(rows: StandingsImageRow[]) {
+  const rowHeight = 48;
+  const headerHeight = 110;
+  const footerHeight = 50;
+  const canvasWidth = 600;
+  const canvasHeight = headerHeight + rows.length * rowHeight + footerHeight;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = canvasWidth;
+  canvas.height = canvasHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, canvasHeight);
+  grad.addColorStop(0, "#05110e");
+  grad.addColorStop(1, "#0d2720");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+  ctx.fillStyle = "#12d69a";
+  ctx.font = "black 28px sans-serif";
+  ctx.fillText("SIFUP", 30, 48);
+
+  ctx.fillStyle = COLORS.white;
+  ctx.font = "bold 16px sans-serif";
+  ctx.fillText("Tabla Viva de los Martes", 30, 75);
+
+  ctx.fillStyle = "#70a090";
+  ctx.font = "600 12px sans-serif";
+  ctx.fillText("RANKING OFICIAL", 30, 95);
+
+  const dateStr = new Date().toLocaleDateString("es-CL", { day: "numeric", month: "long", year: "numeric" });
+  ctx.textAlign = "right";
+  ctx.fillText(dateStr, canvasWidth - 30, 95);
+  ctx.textAlign = "left";
+
+  let y = headerHeight;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+  ctx.fillRect(0, y, canvasWidth, 32);
+
+  ctx.fillStyle = "#70a090";
+  ctx.font = "bold 11px sans-serif";
+  ctx.fillText("#", 30, y + 20);
+  ctx.fillText("JUGADOR", 65, y + 20);
+  ctx.textAlign = "center";
+  ctx.fillText("PTS", 370, y + 20);
+  ctx.fillText("PJ", 430, y + 20);
+  ctx.fillText("RACHA", 510, y + 20);
+  ctx.textAlign = "left";
+  y += 32;
+
+  rows.forEach((row, index) => {
+    if (index % 2 === 1) {
+      ctx.fillStyle = "rgba(255, 255, 255, 0.02)";
+      ctx.fillRect(0, y, canvasWidth, rowHeight);
+    }
+
+    ctx.fillStyle = index < 3 ? "#eab308" : "#70a090";
+    ctx.font = "black 14px sans-serif";
+    ctx.fillText(String(index + 1), 30, y + 28);
+
+    const isGalleta = row.plan !== "monthly";
+    ctx.fillStyle = isGalleta ? "#64748b" : index < 3 ? "#eab308" : "#12d69a";
+    ctx.beginPath();
+    ctx.arc(80, y + 24, 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = isGalleta ? COLORS.white : "#05110e";
+    ctx.font = "black 11px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(row.shortName ? row.shortName.toUpperCase() : row.player.slice(0, 2).toUpperCase(), 80, y + 28);
+    ctx.textAlign = "left";
+
+    ctx.fillStyle = COLORS.white;
+    ctx.font = "bold 14px sans-serif";
+    ctx.fillText(row.player + (row.isGoalkeeper ? " 🧤" : ""), 110, y + 20);
+
+    ctx.fillStyle = "#70a090";
+    ctx.font = "500 11px sans-serif";
+    ctx.fillText(row.nickname || (row.plan === "monthly" ? "Oficial" : "Galleta"), 110, y + 36);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#eab308";
+    ctx.font = "black 16px sans-serif";
+    ctx.fillText(String(row.points), 370, y + 28);
+
+    ctx.fillStyle = COLORS.white;
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText(String(row.played), 430, y + 28);
+
+    let cx = 510 - 28;
+    row.form.forEach((res) => {
+      if (res === "none") {
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, y + 24, 5, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = res === "win" ? "#12d69a" : res === "loss" ? COLORS.red : "rgba(255, 255, 255, 0.2)";
+        ctx.beginPath();
+        ctx.arc(cx, y + 24, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      cx += 14;
+    });
+    ctx.textAlign = "left";
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(30, y + rowHeight);
+    ctx.lineTo(canvasWidth - 30, y + rowHeight);
+    ctx.stroke();
+
+    y += rowHeight;
+  });
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
+  ctx.font = "500 11px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("Generado en sifup.vercel.app", canvasWidth / 2, y + 30);
+
+  const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) return;
+  await shareOrDownloadBlob(
+    blob,
+    `sifup-ranking-${new Date().toISOString().slice(0, 10)}.png`,
+    "Ranking SIFUP",
+    `Tabla de los martes generada el ${dateStr}`,
+  );
 }

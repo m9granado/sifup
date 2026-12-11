@@ -82,13 +82,14 @@ test("monthly funds count advances by fee/match month without moving receipts or
   assert.deepEqual(data, before); // Receipt dates, amounts, statuses and all business rows stay intact.
 });
 
+import { currentMonthKey, todayInSantiago } from "./sifup-date";
+
 test("payments month and cash cutoff share Santiago at the UTC month boundary", () => {
   const source = readFileSync(new URL("../components/admin/SifupWorkspace.tsx", import.meta.url), "utf8");
   const page = source.split("export function PaymentsPage(")[1].split("function markPaid(")[0];
+  assert.match(page, /const cutoff = todayInSantiago\(\)/);
   assert.match(page, /const month = cutoff\.slice\(0, 7\)/);
-  const expression = page.match(/const cutoff = (.+);/)![1];
-  const FixedDate = class extends Date { constructor() { super("2026-11-01T01:00:00Z"); } };
-  const cutoff = new Function("Date", `return ${expression}`)(FixedDate);
-  assert.equal(cutoff,"2026-10-31");
-  assert.equal(cutoff.slice(0,7),"2026-10");
+  const boundary = new Date("2026-11-01T01:00:00Z");
+  assert.equal(todayInSantiago(boundary), "2026-10-31");
+  assert.equal(currentMonthKey(boundary), "2026-10");
 });

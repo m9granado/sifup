@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculatePlayerRecord, calculateRoyalRecord, pointsForMatchRow, rankingMatches } from "./standings";
+import { calculatePlayerRecord, calculateRankingRecord, calculateRoyalRecord, pointsForMatchRow, rankingMatches } from "./standings";
 
 test("calculatePlayerRecord applies 4/2/1 to wins, draws and losses", () => {
   const appearances = [
@@ -82,4 +82,22 @@ test("calculateRoyalRecord ignores nights that have not been closed yet", () => 
 test("calculateRoyalRecord ignores appearances without a team assigned", () => {
   const teams = [{ id: "team-1", finalRank: 1 as const }];
   assert.equal(calculateRoyalRecord([{ matchId: "night-1", teamId: undefined }], teams).points, 0);
+});
+
+
+test("calculateRankingRecord scores 7x7 matches like standard two-team matches", () => {
+  const match = {
+    id: "m-7x7", date: "2026-11-10", time: "21:00", location: "Club", status: "played" as const,
+    totalCost: 35000, weekLabel: "2a sem nov", monthKey: "2026-11", courtCost: 35000, courtPrepaid: true,
+    notes: "", matchFormat: "7x7" as const, squadTarget: 14, createdAt: "", updatedAt: "",
+  };
+  const appearance = {
+    id: "mp-1", matchId: "m-7x7", playerId: "p-1", name: "Jugador", phone: "", attendanceStatus: "confirmed" as const,
+    paymentStatus: "paid" as const, amountDue: 0, amountPaid: 0, note: "", team: "A" as const, whatsappOrder: 1,
+    createdAt: "", updatedAt: "",
+  };
+  const result = { id: "r-1", matchId: "m-7x7", scoreA: 5, scoreB: 3, winner: "A" as const, notes: "" };
+  assert.deepEqual(calculateRankingRecord([appearance], [match], [result], []), {
+    played: 1, wins: 1, draws: 0, losses: 0, winRate: 100, points: 4, form: "1-0-0",
+  });
 });

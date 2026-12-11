@@ -1,29 +1,11 @@
 import type { Match, MatchPlayer, MatchResult, MatchTeam, MonthlyPayment, Player } from "./types";
-import { formatCurrency, isPlayerMonthlyForMonth, sortByWhatsappOrder, whatsappOrderFor } from "./store";
-import { PUBLIC_BASE_URL } from "./sifup-constants";
+import { formatCurrency, isMonthlyMatchRow, sortByWhatsappOrder, sortRowsMonthlyFirst, whatsappOrderFor } from "./store";
+import { PUBLIC_BASE_URL, squadTargetFor } from "./sifup-constants";
 
-const MINIMUM_PLAYERS = 12;
 const monthNames = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 
-function isMonthlyRow(row: MatchPlayer, players: Player[], monthKey: string, monthlyPayments: MonthlyPayment[]) {
-  // Roster is canonical when the player is known; "mensualidad" note is only a
-  // fallback for unresolved rows (avoids a stale note faking a MENSUAL badge).
-  const player = players.find((item) => item.id === row.playerId) ?? players.find((item) => item.name.toLowerCase() === row.name.toLowerCase());
-  if (player) return isPlayerMonthlyForMonth(player.id, monthKey, players, monthlyPayments);
-  return row.note.toLowerCase().includes("mensualidad");
-}
-
-function sortRowsMonthlyFirst(rows: MatchPlayer[], players: Player[], monthKey: string, monthlyPayments: MonthlyPayment[]) {
-  return [...rows].sort((a, b) => {
-    const monthlyA = isMonthlyRow(a, players, monthKey, monthlyPayments) ? 0 : 1;
-    const monthlyB = isMonthlyRow(b, players, monthKey, monthlyPayments) ? 0 : 1;
-    if (monthlyA !== monthlyB) return monthlyA - monthlyB;
-    return whatsappOrderFor(a) - whatsappOrderFor(b) || a.name.localeCompare(b.name);
-  });
-}
-
 export function matchSummaryMessage(match: Match, rows: MatchPlayer[], players: Player[], monthlyPayments: MonthlyPayment[]) {
-  const squadTarget = match.squadTarget ?? (match.matchFormat === "7x7" ? 14 : MINIMUM_PLAYERS);
+  const squadTarget = squadTargetFor(match);
   const confirmed = sortRowsMonthlyFirst(rows.filter((row) => row.attendanceStatus === "confirmed"), players, match.monthKey, monthlyPayments);
   const official = confirmed.slice(0, squadTarget);
   const overflow = confirmed.slice(squadTarget);
@@ -52,7 +34,7 @@ export function matchSummaryMessage(match: Match, rows: MatchPlayer[], players: 
     const player = official[index];
     const num = String(index + 1).padStart(2, " ");
     if (!player) return `${num}· `;
-    const isGalleta = !isMonthlyRow(player, players, match.monthKey, monthlyPayments);
+    const isGalleta = !isMonthlyMatchRow(player, players, match.monthKey, monthlyPayments);
     return `${num}· ${player.name}${isGalleta ? " 🍪" : ""}`;
   });
 
@@ -60,7 +42,7 @@ export function matchSummaryMessage(match: Match, rows: MatchPlayer[], players: 
   const benchSlots = Math.max(bench.length, MIN_SLOTS);
   const benchLines = Array.from({ length: benchSlots }, (_, index) => {
     const row = bench[index];
-    return row ? `${index + 1}· ${row.name}${!isMonthlyRow(row, players, match.monthKey, monthlyPayments) ? " 🍪" : ""}` : `${index + 1}.`;
+    return row ? `${index + 1}· ${row.name}${!isMonthlyMatchRow(row, players, match.monthKey, monthlyPayments) ? " 🍪" : ""}` : `${index + 1}.`;
   });
   const benchBlock = `*Banca* 🪑🪑🪑\n${benchLines.join("\n")}`;
 
@@ -105,7 +87,7 @@ export function teamsMessage(match: Match, players: MatchPlayer[], knownPlayers:
   const confirmed = players.filter((player) => player.attendanceStatus === "confirmed");
   const teamA = sortByWhatsappOrder(confirmed.filter((player) => player.team === "A"));
   const teamB = sortByWhatsappOrder(confirmed.filter((player) => player.team === "B"));
-  const playerLabel = (player: MatchPlayer) => `${!isMonthlyRow(player, knownPlayers, match.monthKey, monthlyPayments) ? "🍪 " : ""}#${whatsappOrderFor(player)} ${player.name}`;
+  const playerLabel = (player: MatchPlayer) => `${!isMonthlyMatchRow(player, knownPlayers, match.monthKey, monthlyPayments) ? "🍪 " : ""}#${whatsappOrderFor(player)} ${player.name}`;
   return `SIFUP - Equipos ${match.date}\n\nEquipo Rojo:\n${teamA.map((player) => `- ${playerLabel(player)}`).join("\n") || "- Por asignar"}\n\nEquipo Amarillo:\n${teamB.map((player) => `- ${playerLabel(player)}`).join("\n") || "- Por asignar"}`;
 }
 

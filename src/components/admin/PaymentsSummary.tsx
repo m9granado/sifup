@@ -7,8 +7,9 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Clock, Plus } from "lucide-react";
 import { addClubExpenseAction, saveMonthlyPaymentAction, setMatchPlayerPaymentStatusAction } from "@/app/actions";
-import { Button, Card, findKnownPlayer, Input, Modal, PageTitle, Stat } from "./SifupWorkspace";
-import { formatCurrency, isPlayerMonthlyForMonth, monthLabel, monthlyPaymentFor, newId, shiftMonthKey } from "@/lib/store";
+import { Button, Card, Input, Modal, PageTitle, Stat } from "./SifupWorkspace";
+import { todayInSantiago } from "@/lib/sifup-date";
+import { findPlayerByAlias, formatCurrency, isPlayerMonthlyForMonth, monthLabel, monthlyPaymentFor, newId, shiftMonthKey } from "@/lib/store";
 import type { ClubExpense, Match, MatchPlayer, MonthlyPayment, Player, SifupData } from "@/lib/types";
 
 type GalletaPlayerSummary = {
@@ -48,7 +49,7 @@ export function PaymentsSummary({ data, monthKey, canEdit }: { data: SifupData; 
   const cuotaPending = cuotaPayments.reduce((sum, item) => sum + Math.max(item.payment.expectedAmount - item.payment.amountPaid, 0), 0);
 
   const expensesInMonth = [...data.clubExpenses.filter((expense) => expense.expenseDate.slice(0, 7) === monthKey)].sort((a, b) => a.expenseDate.localeCompare(b.expenseDate));
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const today = todayInSantiago();
   const [year,month] = monthKey.split("-").map(Number);
   const monthEnd = new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);
   const cutoff = monthEnd < today ? monthEnd : today;
@@ -67,7 +68,7 @@ export function PaymentsSummary({ data, monthKey, canEdit }: { data: SifupData; 
   for (const row of galletaRows) {
     const match = matchesInMonth.find((item) => item.id === row.matchId);
     if (!match) continue;
-    const resolvedPlayer = row.playerId ? data.players.find((player) => player.id === row.playerId) : findKnownPlayer(data.players, row.name);
+    const resolvedPlayer = row.playerId ? data.players.find((player) => player.id === row.playerId) : findPlayerByAlias(data.players, row.name);
     const key = resolvedPlayer?.id ?? `name:${row.name.trim().toLowerCase()}`;
     const entry = galletaByPlayer.get(key) ?? { key, playerId: resolvedPlayer?.id ?? null, name: resolvedPlayer?.name ?? row.name, paid: 0, pending: 0, rows: [] };
     entry.paid += row.amountPaid;

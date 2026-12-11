@@ -1,16 +1,17 @@
 import "server-only";
 
 import { revalidatePath } from "next/cache";
-import { COURT_COST, MONTHLY_AMOUNT, PER_MATCH_AMOUNT, PUBLIC_BASE_URL, ROYAL_SQUAD_TARGET, SQUAD_TARGET } from "./sifup-constants";
-import { monthKey, weekLabel } from "./sifup-date";
+import { COURT_COST, DEFAULT_MATCH_FORMAT, MONTHLY_AMOUNT, PER_MATCH_AMOUNT, PUBLIC_BASE_URL, TEAM_NAME, squadTargetFor } from "./sifup-constants";
+import { currentMonthKey, isValidIsoDate, isValidMonthKey, monthKey, weekLabel } from "./sifup-date";
 import { cleanPlayerName, parseWhatsAppList } from "./parser";
-import { applyRosterChange as dbApplyRosterChange, deleteMonthlyPayment, getSifupData, saveMatch, saveMatchPlayers, saveMatchWithPlayers, saveMonthlyPayment, savePlayer, mergePlayers as dbMergePlayers } from "./repository";
-import { isPlayerMonthlyForMonth, newId, newMatchId, newPlayerId, nextMatch, planRosterChange, playerMonthlyContext, sortByWhatsappOrder, summarizeMatch } from "./store";
+import { applyRosterChange as dbApplyRosterChange, correctPaymentReceipt, getSifupData, saveMatch, saveMatchPlayers, saveMatchWithPlayers, saveMonthlyPayment, savePlayer, mergePlayers as dbMergePlayers } from "./repository";
+import { isPlayerMonthlyForMonth, newId, newMatchId, newPlayerId, nextMatch, normalizeName, planRosterChange, playerMonthlyContext, sortByWhatsappOrder, summarizeMatch } from "./store";
 import { finalResultMessage, matchSummaryMessage, pendingPaymentsMessage, standingsMessage, teamsMessage } from "./whatsapp";
-import { calculateRankingRecord } from "./standings";
+import { buildRankedTeamRows, buildStandings, buildStandingsMap } from "./standings";
 import { mergedReceipt, parsePaymentReceipt } from "./payment-receipt";
-import { correctPaymentReceipt } from "./repository";
 import type { AttendanceStatus, Match, MatchPlayer, MatchResult, MonthlyPayment, Player, Team, Winner } from "./types";
+
+export { normalizeName };
 
 export type ImportWhatsAppMatchInput = {
   message: string;
@@ -37,8 +38,8 @@ export async function importWhatsAppMatch({
   const now = new Date().toISOString();
   const targetId = existing?.id ?? newMatchId(parsed.match.date, data.matches.map((match) => match.id));
 
-  const matchFormat = parsed.match.matchFormat ?? existing?.matchFormat ?? "clasico";
-  const squadTarget = parsed.match.squadTarget ?? existing?.squadTarget ?? (matchFormat === "7x7" ? 14 : 12);
+  const matchFormat = parsed.match.matchFormat ?? existing?.matchFormat ?? DEFAULT_MATCH_FORMAT;
+  const squadTarget = parsed.match.squadTarget ?? existing?.squadTarget ?? squadTargetFor({ matchFormat });
 
   // Modo no destructivo: no pisar notas manuales con placeholder por defecto
   const existingNotes = existing?.notes?.trim() ?? "";
@@ -226,20 +227,10 @@ function assertValidAmount(value: number | undefined, label: string) {
   }
 }
 
-const MONTH_KEY_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-
 function assertValidMonthKey(value: string) {
-  if (!MONTH_KEY_RE.test(value)) {
+  if (!isValidMonthKey(value)) {
     throw new Error(`Mes invalido: '${value}'. Formato esperado YYYY-MM (01-12).`);
   }
-}
-
-function isValidIsoDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  if (month < 1 || month > 12) return false;
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
 export type AddPlayerToMatchInput = {
@@ -435,10 +426,6 @@ function resolveMatch(matches: Match[], input: { matchId?: string; date?: string
       ? matches.find((item) => item.date === input.date)
       : nextMatch(matches);
   return match ? { ...match, monthKey: monthKey(match.date) } : undefined;
-}
-
-function currentMonthKey() {
-  return new Date().toISOString().slice(0, 7);
 }
 
 export type RegisterMonthlyPaymentInput = {
@@ -935,22 +922,18 @@ export function findKnownPlayer(players: Player[], name: string, allMatchPlayers
   return resolvePlayerMatch(players, name, allMatchPlayers).player;
 }
 
-export function normalizeName(value: string) {
-  return cleanPlayerName(value)
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-function revalidateSifupViews(matchId?: string) {
+export function revalidateSifupViews(matchIds?: string | string[]) {
   revalidatePath("/dashboard");
   revalidatePath("/matches");
   revalidatePath("/payments");
+  revalidatePath("/payments/resumen");
   revalidatePath("/players");
   revalidatePath("/standings");
-  if (matchId) revalidatePath(`/matches/${matchId}`);
+  const ids = typeof matchIds === "string" ? [matchIds] : matchIds ?? [];
+  for (const matchId of ids) {
+    revalidatePath(`/matches/${matchId}`);
+    revalidatePath(`/matches/${matchId}/teams`);
+  }
 }
 
 export async function mergePlayers({ sourcePlayerId, targetPlayerId }: { sourcePlayerId: string; targetPlayerId: string }) {
@@ -1016,14 +999,12 @@ export async function assignPlayerTeam(input: AssignPlayerTeamInput) {
 
   const sorted = sortByWhatsappOrder(updatedRows);
   const confirmed = sorted.filter((row) => row.attendanceStatus === "confirmed");
-  const teamName = (t: Team) => (t === "A" ? "Rojo" : t === "B" ? "Amarillo" : "Sin equipo");
-
   return {
     status: "updated",
     player: targetRow.name,
     previousTeam,
     team: input.team,
-    note: `${targetRow.name} movido de ${teamName(previousTeam)} a ${teamName(input.team)}.`,
+    note: `${targetRow.name} movido de ${TEAM_NAME[previousTeam]} a ${TEAM_NAME[input.team]}.`,
     teams: {
       A: confirmed.filter((row) => row.team === "A").map(publicMatchPlayer),
       B: confirmed.filter((row) => row.team === "B").map(publicMatchPlayer),
@@ -1134,18 +1115,22 @@ export type GetPlayerStandingsInput = {
 export async function getPlayerStandings({ limit = 20, minPlayed = 1 }: GetPlayerStandingsInput = {}) {
   const data = await getSifupData();
 
-  const ranked = data.players
-    .map((player) => {
-      const appearances = data.matchPlayers.filter(
-        (row) => (row.playerId === player.id || row.name.toLowerCase() === player.name.toLowerCase()) && row.attendanceStatus === "confirmed",
-      );
-      const record = calculateRankingRecord(appearances, data.matches, data.results, data.matchTeams);
-      return { id: player.id, name: player.name, isGoalkeeper: player.isGoalkeeper, ...record };
-    })
+  const ranked = buildStandings(data)
     .filter((p) => p.played >= minPlayed)
-    .sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.played - a.played)
     .slice(0, limit)
-    .map((p, index) => ({ rank: index + 1, ...p }));
+    .map((p, index) => ({
+      rank: index + 1,
+      id: p.id,
+      name: p.name,
+      isGoalkeeper: p.isGoalkeeper,
+      played: p.played,
+      wins: p.wins,
+      draws: p.draws,
+      losses: p.losses,
+      winRate: p.winRate,
+      points: p.points,
+      form: p.form,
+    }));
 
   return {
     total: ranked.length,
@@ -1154,53 +1139,16 @@ export async function getPlayerStandings({ limit = 20, minPlayed = 1 }: GetPlaye
   };
 }
 
-function suggestedTeamForRank(pairIndex: number, positionInPair: number): Team {
-  if (positionInPair > 1) return "none";
-  const invertedPair = pairIndex % 2 === 1;
-  if (!invertedPair) return positionInPair === 0 ? "A" : "B";
-  return positionInPair === 0 ? "B" : "A";
-}
-
 export async function generateBalancedTeams(input: { matchId?: string; date?: string } = {}) {
   const data = await getSifupData();
   const match = resolveMatch(data.matches, input);
   if (!match) throw new Error("No hay partidos registrados.");
 
-  // Global standings: sort all players by points to assign ranks
-  const globalRanks = new Map<string, { rank: number; points: number }>();
-  data.players
-    .map((player) => {
-      const appearances = data.matchPlayers.filter(
-        (row) => (row.playerId === player.id || row.name.toLowerCase() === player.name.toLowerCase()) && row.attendanceStatus === "confirmed",
-      );
-      const record = calculateRankingRecord(appearances, data.matches, data.results, data.matchTeams);
-      return { id: player.id, points: record.points };
-    })
-    .sort((a, b) => b.points - a.points)
-    .forEach((p, index) => globalRanks.set(p.id, { rank: index + 1, points: p.points }));
-
-  const getStanding = (row: MatchPlayer) => {
-    const pid = data.players.find((p) => p.id === row.playerId)?.id;
-    return pid ? (globalRanks.get(pid) ?? { rank: Number.MAX_SAFE_INTEGER, points: 0 }) : { rank: Number.MAX_SAFE_INTEGER, points: 0 };
-  };
-
+  const standings = buildStandingsMap(data);
   const rows = data.matchPlayers.filter((row) => row.matchId === match.id);
-  const confirmed = rows.filter((row) => row.attendanceStatus === "confirmed");
-
-  const isGoalkeeper = (row: MatchPlayer) => data.players.find((p) => p.id === row.playerId)?.isGoalkeeper === true;
-  const sortedConfirmed = [...confirmed].sort((a, b) => {
-    const sa = getStanding(a);
-    const sb = getStanding(b);
-    // Bonus is local to balancing: never alter the persisted/global ranking.
-    const scoreA = sa.points + (isGoalkeeper(a) ? 100 : 0);
-    const scoreB = sb.points + (isGoalkeeper(b) ? 100 : 0);
-    return scoreB - scoreA || sa.rank - sb.rank || (a.whatsappOrder || 0) - (b.whatsappOrder || 0);
-  });
-
-  // One serpentine pass across ALL confirmed players: each ranking pair is opposed.
   const teamAssignment = new Map<string, Team>();
-  sortedConfirmed.forEach((row, index) => {
-    teamAssignment.set(row.id, suggestedTeamForRank(Math.floor(index / 2), index % 2));
+  buildRankedTeamRows(rows, data.players, standings).forEach((item) => {
+    teamAssignment.set(item.row.id, item.suggestedTeam);
   });
 
   const now = new Date().toISOString();
@@ -1237,8 +1185,7 @@ export async function closeMatchRoster({ matchId }: { matchId: string }) {
   if (match.status === "played" || match.status === "suspended") {
     throw new Error("No se puede cerrar la lista de un partido jugado o suspendido.");
   }
-  const squadTarget = match.matchFormat === "rey_de_la_cancha"
-    ? ROYAL_SQUAD_TARGET : (match.squadTarget ?? (match.matchFormat === "7x7" ? 14 : SQUAD_TARGET));
+  const squadTarget = squadTargetFor(match);
   const confirmedCount = data.matchPlayers.filter(row => row.matchId === matchId && row.attendanceStatus === "confirmed").length;
   // The UI moves overflow to banca; this explicit, preservation-only operation must not.
   if (confirmedCount > squadTarget) throw new Error("La lista excede el cupo. Resuelve el exceso explicitamente antes de cerrarla; no se movieron jugadores.");
@@ -1271,7 +1218,7 @@ export async function updateMatch(input: UpdateMatchInput) {
 
   const now = new Date().toISOString();
   const matchFormat = input.matchFormat ?? match.matchFormat;
-  const defaultSquadTarget = matchFormat === "7x7" ? 14 : matchFormat === "rey_de_la_cancha" ? 18 : 12;
+  const defaultSquadTarget = squadTargetFor({ matchFormat });
   const squadTarget = input.squadTarget ?? (input.matchFormat ? defaultSquadTarget : match.squadTarget ?? defaultSquadTarget);
 
   const updatedMatch: Match = {

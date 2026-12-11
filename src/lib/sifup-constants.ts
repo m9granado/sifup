@@ -1,4 +1,4 @@
-import type { MatchTeamColor, PaymentStatus, Team } from "./types";
+import type { MatchFormat, MatchTeamColor, PaymentStatus, Team } from "./types";
 
 export const PER_MATCH_AMOUNT = 5000;
 export const MONTHLY_AMOUNT = 20000;
@@ -7,12 +7,18 @@ export const WIN_POINTS = 4;
 export const DRAW_POINTS = 2;
 export const LOSS_POINTS = 1;
 export const STANDINGS_WINDOW = 5;
-export const SQUAD_TARGET = 12;
+export const DEFAULT_MATCH_FORMAT: MatchFormat = "7x7";
+export const CLASSIC_SQUAD_TARGET = 12;
+export const SQUAD_TARGET = 14;
 
 export const ROYAL_GOAL_DIFF_TO_WIN = 2;
 export const ROYAL_GAME_TIME_LIMIT_MIN = 10;
 export const ROYAL_SQUAD_TARGET = 18;
-export const ROYAL_TEAM_SIZE = 6;
+
+export function squadTargetFor(match: { matchFormat?: MatchFormat; squadTarget?: number }): number {
+  if (match.matchFormat === "rey_de_la_cancha") return ROYAL_SQUAD_TARGET;
+  return match.squadTarget ?? (match.matchFormat === "clasico" ? CLASSIC_SQUAD_TARGET : SQUAD_TARGET);
+}
 
 export const MATCH_TEAM_DEFAULT_COLORS: MatchTeamColor[] = ["red", "gold", "green"];
 
@@ -42,13 +48,4 @@ export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
   paid: "Pagado",
   unpaid: "No pagado",
   promised: "Prometido",
-};
-
-export const ATTENDANCE_LABEL: Record<string, string> = {
-  confirmed: "Confirmado",
-  maybe: "Sin respuesta",
-  out: "No voy",
-  waitlist: "Abierto",
-  galleta: "Galleta abierta",
-  banca: "Banca",
 };

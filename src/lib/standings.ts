@@ -1,5 +1,28 @@
 import { DRAW_POINTS, LOSS_POINTS, STANDINGS_WINDOW, WIN_POINTS } from "./sifup-constants";
-import type { Match, MatchPlayer, MatchResult, MatchTeam } from "./types";
+import { matchRowBelongsToPlayer, playerForMatchRow, whatsappOrderFor } from "./store";
+import type { Match, MatchPlayer, MatchResult, MatchTeam, Player, SifupData, Team } from "./types";
+
+export const GOALKEEPER_BALANCE_BONUS = 100;
+
+export type PlayerStanding = PlayerRecord & {
+  id: string;
+  name: string;
+  nickname: string;
+  plan: Player["paymentPlan"];
+  shortName: string;
+  isGoalkeeper: boolean;
+  rank: number;
+};
+
+export type TeamAssignableRow = Pick<MatchPlayer, "attendanceStatus" | "name" | "playerId" | "team" | "whatsappOrder"> & { id?: string };
+
+export type RankedTeamRow<T extends TeamAssignableRow> = {
+  row: T;
+  index: number;
+  standing?: Pick<PlayerStanding, "rank" | "points" | "played" | "wins" | "draws" | "losses">;
+  balancingPoints: number;
+  suggestedTeam: Team;
+};
 
 type ScoredAppearance = Pick<MatchPlayer, "matchId" | "team">;
 type MatchOutcome = Pick<MatchResult, "matchId" | "winner">;
@@ -36,7 +59,7 @@ export function calculateRankingRecord(appearances: MatchPlayer[], matches: Matc
   const rankingMatchIds = new Set(rankingMatches(matches, results, teams).map((match) => match.id));
   const eligible = appearances.filter((row) => rankingMatchIds.has(row.matchId));
   const formatByMatchId = new Map(matches.map((match) => [match.id, match.matchFormat]));
-  const classicAppearances = eligible.filter((row) => (formatByMatchId.get(row.matchId) ?? "clasico") === "clasico");
+  const classicAppearances = eligible.filter((row) => formatByMatchId.get(row.matchId) !== "rey_de_la_cancha");
   const royalAppearances = eligible.filter((row) => formatByMatchId.get(row.matchId) === "rey_de_la_cancha");
   return combinePlayerRecords(
     calculatePlayerRecord(classicAppearances, results),
@@ -136,4 +159,98 @@ export function combinePlayerRecords(a: PlayerRecord, b: PlayerRecord): PlayerRe
     points,
     form: decided ? `${wins}-${draws}-${losses}` : "0-0-0",
   };
+}
+
+export function buildStandings(data: Pick<SifupData, "players" | "matchPlayers" | "matches" | "results" | "matchTeams">): PlayerStanding[] {
+  return data.players
+    .map((player) => {
+      const appearances = data.matchPlayers.filter(
+        (row) => matchRowBelongsToPlayer(row, player, data.players) && row.attendanceStatus === "confirmed",
+      );
+      const record = calculateRankingRecord(appearances, data.matches, data.results, data.matchTeams);
+      return {
+        id: player.id,
+        name: player.name,
+        nickname: player.nickname,
+        plan: player.paymentPlan,
+        shortName: player.shortName || "",
+        isGoalkeeper: player.isGoalkeeper,
+        ...record,
+      };
+    })
+    .sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.played - a.played)
+    .map((row, index) => ({ ...row, rank: index + 1 }));
+}
+
+export function standingsLookup(standings: PlayerStanding[]): Map<string, PlayerStanding> {
+  return new Map(standings.flatMap((row) => [[row.id, row], [row.name.toLowerCase(), row]] as const));
+}
+
+export function buildStandingsMap(data: Pick<SifupData, "players" | "matchPlayers" | "matches" | "results" | "matchTeams">): Map<string, PlayerStanding> {
+  return standingsLookup(buildStandings(data));
+}
+
+export function standingForMatchRow<S>(row: Pick<MatchPlayer, "playerId" | "name">, players: Player[], standings: Map<string, S>): S | undefined {
+  const player = playerForMatchRow(row, players);
+  return standings.get(player?.id ?? "") ?? standings.get(row.name.toLowerCase());
+}
+
+export function suggestedTeamForRank(pairIndex: number, positionInPair: number): Team {
+  if (positionInPair > 1) return "none";
+  const invertedPair = pairIndex % 2 === 1;
+  if (!invertedPair) return positionInPair === 0 ? "A" : "B";
+  return positionInPair === 0 ? "B" : "A";
+}
+
+function teamRowOrder(row: Pick<MatchPlayer, "whatsappOrder"> & Partial<Pick<MatchPlayer, "id">>, index: number) {
+  if (row.whatsappOrder || row.id) return whatsappOrderFor(row as MatchPlayer);
+  return index + 1;
+}
+
+export function buildRankedTeamRows<T extends TeamAssignableRow>(
+  rows: T[],
+  players: Player[],
+  standings: Map<string, Pick<PlayerStanding, "rank" | "points" | "played" | "wins" | "draws" | "losses">>,
+): RankedTeamRow<T>[] {
+  const mapped = rows
+    .map((row, index) => {
+      const standing = standingForMatchRow(row, players, standings);
+      const isGoalkeeper = playerForMatchRow(row, players)?.isGoalkeeper === true;
+      // Bonus is local to balancing: never alter the persisted/global ranking.
+      return { row, index, standing, balancingPoints: (standing?.points ?? 0) + (isGoalkeeper ? GOALKEEPER_BALANCE_BONUS : 0) };
+    })
+    .filter((item) => item.row.attendanceStatus === "confirmed");
+
+  return mapped
+    .sort((a, b) => {
+      if (a.balancingPoints !== b.balancingPoints) return b.balancingPoints - a.balancingPoints;
+      const rankA = a.standing?.rank ?? Number.MAX_SAFE_INTEGER;
+      const rankB = b.standing?.rank ?? Number.MAX_SAFE_INTEGER;
+      if (rankA !== rankB) return rankA - rankB;
+      return teamRowOrder(a.row, a.index) - teamRowOrder(b.row, b.index) || a.row.name.localeCompare(b.row.name);
+    })
+    .map((item, index): RankedTeamRow<T> => ({
+      ...item,
+      suggestedTeam: suggestedTeamForRank(Math.floor(index / 2), index % 2),
+    }));
+}
+
+export function applyBalancedTeams<T extends TeamAssignableRow>(
+  rows: T[],
+  players: Player[],
+  standings: Map<string, Pick<PlayerStanding, "rank" | "points" | "played" | "wins" | "draws" | "losses">>,
+  playableRowIds?: Set<string>,
+): T[] {
+  const assignments = new Map<number, Team>();
+  buildRankedTeamRows(rows, players, standings).forEach((item) => {
+    assignments.set(item.index, item.suggestedTeam);
+  });
+  return rows.map((row, index) => ({
+    ...row,
+    team:
+      row.attendanceStatus === "confirmed" ||
+      (row.attendanceStatus === "waitlist" && Boolean(row.id && (!playableRowIds || playableRowIds.has(row.id))))
+        ? assignments.get(index) ?? "none"
+        : "none",
+  }));
 }

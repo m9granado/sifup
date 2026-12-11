@@ -2,36 +2,35 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { CalendarDays, Home, Trophy, Users, WalletCards, type LucideIcon } from "lucide-react";
 
 type NavItem = {
   href: string;
   label: string;
-  icon: string;
+  Icon: LucideIcon;
 };
 
 export function MainNav({ isAdmin, canPayments }: { isAdmin: boolean; canPayments: boolean }) {
   const pathname = usePathname();
 
   const items: NavItem[] = [
-    { href: "/dashboard", label: "Inicio", icon: "icon-home" },
-    { href: "/matches", label: "Partidos", icon: "icon-calendar" },
-    ...(isAdmin ? [{ href: "/players", label: "Jugadores", icon: "icon-users" }] : []),
-    ...(canPayments ? [{ href: "/payments", label: "Pagos", icon: "icon-wallet" }] : []),
-    { href: "/standings", label: "Rankings", icon: "icon-trophy" },
+    { href: "/dashboard", label: "Inicio", Icon: Home },
+    { href: "/matches", label: "Partidos", Icon: CalendarDays },
+    ...(isAdmin ? [{ href: "/players", label: "Jugadores", Icon: Users }] : []),
+    ...(canPayments ? [{ href: "/payments", label: "Pagos", Icon: WalletCards }] : []),
+    { href: "/standings", label: "Rankings", Icon: Trophy },
   ];
 
   return (
     <nav className="main-nav">
-      {items.map((item) => {
-        const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+      {items.map(({ href, label, Icon }) => {
+        const active = pathname === href || pathname.startsWith(`${href}/`);
         return (
-          <Link key={item.href} href={item.href} className={active ? "active" : undefined}>
+          <Link key={href} href={href} className={active ? "active" : undefined}>
             <span>
-              <svg>
-                <use href={`#${item.icon}`} />
-              </svg>
+              <Icon size={18} aria-hidden="true" />
             </span>
-            {item.label}
+            {label}
           </Link>
         );
       })}
