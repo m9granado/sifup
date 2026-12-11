@@ -7,7 +7,7 @@ import { cleanPlayerName, parseWhatsAppList } from "./parser";
 import { applyRosterChange as dbApplyRosterChange, correctPaymentReceipt, getSifupData, saveMatch, saveMatchPlayers, saveMatchWithPlayers, saveMonthlyPayment, savePlayer, mergePlayers as dbMergePlayers } from "./repository";
 import { isPlayerMonthlyForMonth, newId, newMatchId, newPlayerId, nextMatch, normalizeName, planRosterChange, playerMonthlyContext, sortByWhatsappOrder, summarizeMatch } from "./store";
 import { finalResultMessage, matchSummaryMessage, pendingPaymentsMessage, standingsMessage, teamsMessage } from "./whatsapp";
-import { buildRankedTeamRows, buildStandings, buildStandingsMap } from "./standings";
+import { buildRankedTeamRows, buildStandings, buildStandingsMap, calculateRankingRecord } from "./standings";
 import { mergedReceipt, parsePaymentReceipt } from "./payment-receipt";
 import type { AttendanceStatus, Match, MatchPlayer, MatchResult, MonthlyPayment, Player, Team, Winner } from "./types";
 
@@ -1175,6 +1175,36 @@ export async function generateBalancedTeams(input: { matchId?: string; date?: st
     },
     messages: { teams: teamsMessage(match, sorted, data.players, data.monthlyPayments) },
   };
+}
+
+export async function renamePlayer({ playerId, name }: { playerId: string; name: string }) {
+  if (!playerId?.trim()) throw new Error("playerId exacto es obligatorio para renombrar.");
+  if (!name?.trim() || name !== name.trim()) throw new Error("El nombre debe ser explicito, no vacio y sin espacios exteriores.");
+  const data = await getSifupData();
+  const player = data.players.find(item => item.id === playerId);
+  if (!player) throw new Error("Jugador no encontrado. No se creo ni fusiono ninguna ficha.");
+  const changed = player.name !== name;
+  if (changed) {
+    const names = [player.name.toLowerCase(), name.toLowerCase()];
+    if (data.players.some(item => item.id !== playerId && names.includes(item.name.toLowerCase()))) {
+      throw new Error("Nombre ambiguo con otra ficha. No se renombro ni fusiono ningun jugador.");
+    }
+    // Standings also match historical names; never silently lose or inherit guest history.
+    const recordFor = (playerName: string, rows: MatchPlayer[]) => calculateRankingRecord(
+      rows.filter(row => row.attendanceStatus === "confirmed" && (row.playerId === playerId || row.name.toLowerCase() === playerName.toLowerCase())),
+      data.matches, data.results, data.matchTeams,
+    );
+    const renamedRows = data.matchPlayers.map(row => row.playerId === playerId ? { ...row, name } : row);
+    if (JSON.stringify(recordFor(player.name, data.matchPlayers)) !== JSON.stringify(recordFor(name, renamedRows))) {
+      throw new Error("El renombrado alteraria el historial calculado por nombre. No se modifico ninguna ficha o participacion.");
+    }
+    // Same official update as the admin UI. No guestName: never link other rows by name.
+    await savePlayer({ ...player, name, updatedAt: new Date().toISOString() });
+    const matchIds = [...new Set(data.matchPlayers.filter(row => row.playerId === playerId).map(row => row.matchId))];
+    revalidateSifupViews(matchIds);
+    revalidatePath(`/players/${playerId}`);
+  }
+  return { playerId, name, previousName: player.name, changed };
 }
 
 export async function closeMatchRoster({ matchId }: { matchId: string }) {

@@ -1,7 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { addPlayerToMatch, assignPlayerTeam, closeMatchRoster, deduplicateMatchPlayers, findPlayer, generateBalancedTeams, getMatchTeams, getNextMatchSummary, getPendingPayments, getPlayerStandings, importWhatsAppMatch, mergePlayers, registerMatchPayment, registerMonthlyPayment, removePlayerFromMatch, replaceMatchTeams, setMatchResult, setMonthlyRoster, updateMatch, updateMatchPlayer } from "@/lib/sifup-service";
+import { reorderMatchRoster } from "@/lib/roster-order";
+import { addPlayerToMatch, assignPlayerTeam, closeMatchRoster, deduplicateMatchPlayers, findPlayer, generateBalancedTeams, getMatchTeams, getNextMatchSummary, getPendingPayments, getPlayerStandings, importWhatsAppMatch, mergePlayers, registerMatchPayment, registerMonthlyPayment, removePlayerFromMatch, renamePlayer, replaceMatchTeams, setMatchResult, setMonthlyRoster, updateMatch, updateMatchPlayer } from "@/lib/sifup-service";
 import { PER_MATCH_AMOUNT, PUBLIC_BASE_URL } from "@/lib/sifup-constants";
 import { getCourtFinances, linkCourtPayment, getMatchRecords, scheduleMatches, registerCourtExpense } from "@/lib/court-payment-service";
 import { correctPaymentReceivedAt, getPaymentRecord } from "@/lib/sifup-service";
@@ -120,6 +121,20 @@ function createServer() {
       targetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dryRun: z.boolean().optional(),
     },
   }, (input) => runTool(() => linkCourtPayment(input)));
+
+  server.registerTool(
+    "reorder_match_roster",
+    {
+      title: "Reordenar exclusivamente las filas confirmadas de una convocatoria abierta",
+      description: "Asigna whatsappOrder 1..N a TODAS y SOLO las filas confirmadas del matchId exacto, en el orden de orderedMatchPlayerIds (IDs de participacion, no de ficha). Solo actualiza whatsapp_order in-place, sin borrar/recrear filas ni tocar timestamps, asistencia, pagos, notas, equipos, fichas o estado del partido. Rechaza IDs duplicados, faltantes, ajenos/no confirmados y convocatorias cerradas/jugadas/suspendidas. Idempotente. Galletas/out/banca se conservan tal cual en sus secciones. No crea plazas Libre; los cupos vacios son presentacion sin filas. Releer get_match_records para comprobar orden y todos los campos protegidos.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        matchId: z.string().min(1).describe("ID exacto obligatorio del partido, sin fallback."),
+        orderedMatchPlayerIds: z.array(z.string().min(1)).min(1).describe("TODOS los IDs de filas confirmed de ese partido, una vez cada uno, en el orden autorizado."),
+      },
+    },
+    (input) => runTool(() => reorderMatchRoster(input)),
+  );
 
   server.registerTool(
     "find_player",
@@ -343,6 +358,20 @@ function createServer() {
       },
     },
     (input) => runTool(() => generateBalancedTeams(input)),
+  );
+
+  server.registerTool(
+    "rename_player",
+    {
+      title: "Renombrar explicitamente una ficha existente por ID",
+      description: "Cambia SOLO el nombre visible del playerId exacto y de sus participaciones vinculadas, mediante la actualizacion oficial del jugador. No crea ni fusiona fichas, ni cambia nickname, ID, historia, puntos, roster mensual, equipos, asistencia, pagos, notas o cierre. Rechaza nombres ambiguos con otra ficha o si perderia/heredaria historial puntuado por coincidencia de nombre. Nombre igual es no-op (changed=false, sin cambiar timestamps). Al cambiar nombre se actualizan timestamps de ficha/filas. Devuelve playerId, name, previousName y changed; releer find_player/get_match_records. Requiere autorizacion explicita para ese nombre e ID, no usar update_match_player.name que es selector.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        playerId: z.string().min(1).describe("ID exacto de la ficha existente; nunca seleccionar por nombre ni crear."),
+        name: z.string().min(1).describe("Nuevo nombre visible exacto autorizado, sin espacios exteriores; no cambia alias/nickname."),
+      },
+    },
+    (input) => runTool(() => renamePlayer(input)),
   );
 
   server.registerTool(

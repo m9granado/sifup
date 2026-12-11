@@ -442,6 +442,29 @@ export async function saveMatch(match: Match) {
   `;
 }
 
+// Explicit order-only write: never use saveMatchPlayers' delete/reinsert path here.
+export async function reorderConfirmedMatchPlayers(matchId: string, orderedIds: string[]) {
+  const sql = requireDatabase();
+  return sql.begin(async (tx) => {
+    const matches = await tx<{ status: string }[]>`select status from matches where id = ${matchId} for update`;
+    if (!matches[0] || !["open", "confirmed"].includes(matches[0].status)) throw new Error("Convocatoria no abierta.");
+    const rows = await tx<{ id: string; attendance_status: string; whatsapp_order: number | null }[]>`
+      select id, attendance_status, whatsapp_order from match_players where match_id = ${matchId} for update
+    `;
+    const confirmed = rows.filter(row => row.attendance_status === "confirmed");
+    if (!orderedIds.length || new Set(orderedIds).size !== orderedIds.length || confirmed.length !== orderedIds.length || confirmed.some(row => !orderedIds.includes(row.id))) {
+      throw new Error("Las filas confirmadas cambiaron o la lista no es exacta; no se reordeno.");
+    }
+    let changed = false;
+    for (const [index, id] of orderedIds.entries()) {
+      if (confirmed.find(row => row.id === id)!.whatsapp_order === index + 1) continue;
+      await tx`update match_players set whatsapp_order = ${index + 1} where match_id = ${matchId} and id = ${id}`;
+      changed = true;
+    }
+    return changed;
+  });
+}
+
 export async function closeMatchRoster(matchId: string, expectedSnapshot: string, choice: RosterCloseChoice): Promise<RosterCloseResult> {
   return requireDatabase().begin(async (tx) => {
     const matches = await tx<Pick<MatchRow, "id" | "status" | "match_format" | "squad_target">[]>`

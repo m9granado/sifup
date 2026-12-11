@@ -181,14 +181,110 @@ test('explicit roster closure follows UI capacity constants without requiring a 
   }
 });
 
-function rosterRoute(service) {
-  const filename = path.join(repo, 'src/app/mcp/route.ts');
+function renamingFixture() {
+  const context = closingFixture();
+  const { data, matchId, repository } = context;
+  const player = data.players[0];
+  Object.assign(player, { name: 'Ignacio Galaz', nickname: 'Ignacio', shortName: 'IGN', updatedAt: 'player-before' });
+  Object.assign(data.matches[0], { status: 'roster_locked', matchFormat: 'clasico' });
+  data.matchPlayers = data.matchPlayers.filter(row => row.playerId !== player.id || row.matchId === matchId);
+  const current = data.matchPlayers.find(row => row.playerId === player.id);
+  data.matchPlayers.find(row => row.matchId === matchId && row.team === 'B').team = 'A';
+  Object.assign(current, { name: player.name, team: 'B', paymentStatus: 'paid', amountDue: 0, amountPaid: 0 });
+  for (let index = 0; index < 5; index++) {
+    const historyId = `rename-history-${index}`;
+    data.matches.push({ ...data.matches[0], id: historyId, date: `2026-10-0${index + 1}`, status: 'played' });
+    data.results.push({ matchId: historyId, winner: index < 3 ? 'A' : 'B' });
+    data.matchPlayers.push({ ...current, id: `${historyId}-row`, matchId: historyId, team: 'A', note: `history-${index}` });
+  }
+  data.matchPlayers.push({ ...current, id: 'unlinked-name-only', matchId: 'rename-history-0', playerId: undefined, attendanceStatus: 'out' });
+  data.players.push({ ...player, id: 'merged-source', name: 'Nacho', active: false });
+  let writes = 0;
+  repository.savePlayer = async (...args) => {
+    assert.equal(args.length, 1); // Never pass guestName: no linking by a name selector.
+    writes++;
+    const [updated] = args;
+    Object.assign(data.players.find(item => item.id === updated.id), updated);
+    data.matchPlayers.filter(row => row.playerId === updated.id).forEach(row => {
+      row.name = updated.name;
+      row.updatedAt = updated.updatedAt;
+    });
+  };
+  return { ...context, playerId: player.id, playerWrites: () => writes };
+}
+
+test('explicit player rename reuses official savePlayer, preserves history/roster/payments/teams and is idempotent', async () => {
+  const { data, service, playerId, playerWrites } = renamingFixture();
+  const before = structuredClone(data);
+  const metrics = async () => (await service.getPlayerStandings({ minPlayed: 0, limit: 100 })).standings
+    .map(record => ({ ...record, name: undefined, rank: undefined })).sort((a, b) => a.id.localeCompare(b.id));
+  const rankingBefore = await metrics();
+  const history = rankingBefore.find(item => item.id === playerId);
+  assert.equal(history.points, 14);
+  assert.equal(history.played, 5);
+  assert.equal(history.wins, 3);
+  assert.equal(history.losses, 2);
+  const renamed = await service.renamePlayer({ playerId, name: 'Nacho Galaz' });
+  assert.deepEqual(renamed, { playerId, name: 'Nacho Galaz', previousName: 'Ignacio Galaz', changed: true });
+  const after = structuredClone(data);
+  const normalized = structuredClone(after);
+  for (const player of normalized.players) if (player.id === playerId) {
+    const original = before.players.find(item => item.id === playerId);
+    player.name = original.name;
+    player.updatedAt = original.updatedAt;
+  }
+  for (const row of normalized.matchPlayers) if (row.playerId === playerId) {
+    const original = before.matchPlayers.find(item => item.id === row.id);
+    row.name = original.name;
+    row.updatedAt = original.updatedAt;
+  }
+  assert.deepEqual(normalized, before); // EVERY other field, and all unrelated names, unchanged.
+  assert.deepEqual(await metrics(), rankingBefore); // Ordinal ties may naturally sort by the new name.
+  const readback = (await service.getPlayerStandings({ minPlayed: 0, limit: 100 })).standings.find(item => item.id === playerId);
+  assert.equal(readback.name, 'Nacho Galaz');
+  assert.equal(readback.points, 14);
+  const repeated = await service.renamePlayer({ playerId, name: 'Nacho Galaz' });
+  assert.equal(repeated.changed, false);
+  assert.deepEqual(data, after);
+  assert.equal(playerWrites(), 1);
+});
+
+test('explicit player rename rejects missing or unknown exact ID and invalid names without creating or merging', async () => {
+  const { data, service, playerId, playerWrites } = renamingFixture();
+  for (const input of [{ name: 'Nacho Galaz' }, { playerId: '', name: 'Nacho Galaz' },
+    { playerId: ` ${playerId}`, name: 'Nacho Galaz' }, { playerId: 'missing', name: 'Nacho Galaz' },
+    { playerId }, { playerId, name: '' }, { playerId, name: '  ' }, { playerId, name: ' Nacho Galaz ' }]) {
+    const before = structuredClone(data);
+    await assert.rejects(() => service.renamePlayer(input));
+    assert.deepEqual(data, before);
+  }
+  assert.equal(playerWrites(), 0);
+});
+
+test('explicit player rename rejects conflicting identities or name-only scored history without changing points', async () => {
+  for (const conflict of ['name-only-old', 'name-only-new', 'existing-player']) {
+    const { data, service, playerId, playerWrites } = renamingFixture();
+    if (conflict === 'existing-player') data.players[1].name = 'Nacho Galaz';
+    else {
+      const row = data.matchPlayers.find(item => item.id === 'unlinked-name-only');
+      Object.assign(row, { attendanceStatus: 'confirmed', name: conflict === 'name-only-new' ? 'Nacho Galaz' : 'Ignacio Galaz' });
+    }
+    const before = structuredClone(data);
+    await assert.rejects(() => service.renamePlayer({ playerId, name: 'Nacho Galaz' }), /ambiguo|historial/);
+    assert.deepEqual(data, before);
+    assert.equal(playerWrites(), 0);
+  }
+});
+
+function rosterRoute(service, order = {}) {
+  const filename = process.env.SIFUP_ROUTE_UNDER_TEST || path.join(repo, 'src/app/mcp/route.ts');
   const output = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
   const routeModule = { exports: {} };
   vm.runInThisContext(`(function(require,module,exports){${output}\n})`, { filename })((name) => {
     if (name === '@/lib/sifup-service') return service;
+    if (name === '@/lib/roster-order') return order;
     if (name === '@/lib/court-payment-service') return {};
     if (name === '@/lib/sifup-constants') return serviceRequire('./sifup-constants.ts');
     if (name === '@/lib/payment-receipt') return serviceRequire('./payment-receipt.ts');
@@ -196,6 +292,47 @@ function rosterRoute(service) {
   }, routeModule, routeModule.exports);
   return routeModule.exports;
 }
+
+test('explicit player rename MCP descriptor and auth preserve the current official transport', async () => {
+  const { data, service, playerId, playerWrites } = renamingFixture();
+  const route = rosterRoute(service);
+  const previous = process.env.SIFUP_MCP_TOKEN;
+  const localTestToken = 'synthetic-rename-test-only';
+  const request = (method, params, token = localTestToken) => new Request('http://localhost/mcp', {
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream',
+      authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  try {
+    delete process.env.SIFUP_MCP_TOKEN;
+    assert.equal((await route.POST(request('tools/list', {}))).status, 401);
+    process.env.SIFUP_MCP_TOKEN = localTestToken;
+    assert.equal((await route.POST(request('tools/call', { name: 'rename_player', arguments: { playerId, name: 'Nacho Galaz' } }, 'wrong'))).status, 401);
+    const listed = await (await route.POST(request('tools/list', {}))).json();
+    const descriptor = listed.result.tools.find(tool => tool.name === 'rename_player');
+    assert.ok(descriptor);
+    assert.deepEqual(descriptor.inputSchema.required, ['playerId', 'name']);
+    assert.deepEqual(Object.keys(descriptor.inputSchema.properties), ['playerId', 'name']);
+    assert.equal(descriptor.annotations.idempotentHint, true);
+    const missing = await (await route.POST(request('tools/call', { name: 'rename_player', arguments: { name: 'Nacho Galaz' } }))).json();
+    assert.equal(missing.result.isError, true);
+    assert.equal(playerWrites(), 0);
+    const call = () => route.POST(request('tools/call', { name: 'rename_player', arguments: { playerId, name: 'Nacho Galaz' } }));
+    const renamed = (await (await call()).json()).result.structuredContent;
+    assert.equal(renamed.name, 'Nacho Galaz');
+    assert.equal(renamed.playerId, playerId);
+    assert.equal(renamed.changed, true);
+    const readback = (await service.getPlayerStandings({ minPlayed: 0 })).standings.find(item => item.id === playerId);
+    assert.equal(readback.name, 'Nacho Galaz');
+    assert.equal(readback.points, 14);
+    const repeated = (await (await call()).json()).result.structuredContent;
+    assert.equal(repeated.changed, false);
+    assert.equal(playerWrites(), 1);
+    assert.equal(data.matches[0].status, 'roster_locked');
+  } finally {
+    if (previous === undefined) delete process.env.SIFUP_MCP_TOKEN;
+    else process.env.SIFUP_MCP_TOKEN = previous;
+  }
+});
 
 test('official MCP roster closure descriptor, authentication, readback and idempotence use the real SDK route', async () => {
   const { data, service, matchId, writes } = closingFixture();
@@ -238,6 +375,166 @@ test('official MCP roster closure descriptor, authentication, readback and idemp
   } finally {
     if (previous === undefined) delete process.env.SIFUP_MCP_TOKEN;
     else process.env.SIFUP_MCP_TOKEN = previous;
+  }
+});
+
+function orderFixture() {
+  const { data, matchId } = fixture();
+  Object.assign(data.matches[0], { status: 'open', squadTarget: 14 });
+  const confirmedOrders = [1, 12, 13, 2, 3, 4, 5, 6, 7, 8];
+  data.matchPlayers = confirmedOrders.map((order, index) => ({ id: `row-${index}`, matchId,
+    playerId: `player-${index}`, name: `Ordered ${index + 1}`, attendanceStatus: 'confirmed',
+    whatsappOrder: order, team: index % 2 ? 'B' : 'A', amountDue: index * 100,
+    amountPaid: index * 30, paymentStatus: 'promised', note: `manual-${index}`, updatedAt: 'preserve' }));
+  data.players = data.matchPlayers.map(row => ({ id: row.playerId, name: row.name, paymentPlan: 'monthly', active: true }));
+  data.monthlyPayments = [];
+  data.matchPlayers.push(...['galleta', 'out', 'out'].map((status, index) => ({ ...data.matchPlayers[0],
+    id: `excluded-${index}`, playerId: `excluded-player-${index}`, name: `Excluded ${index}`,
+    attendanceStatus: status, whatsappOrder: index + 9 })));
+  data.matchPlayers.push({ ...data.matchPlayers[0], id: 'other-match-row', matchId: 'other-match' });
+  const wanted = data.matchPlayers.filter(row => row.matchId === matchId && row.attendanceStatus === 'confirmed').map(row => row.id);
+  const queries = [];
+  let failUpdate = 0;
+  let updates = 0;
+  const tx = async (parts, ...values) => {
+    const query = parts.join('?').replace(/\s+/g, ' ').trim();
+    queries.push(query);
+    if (query === 'select status from matches where id = ? for update') {
+      return data.matches.filter(match => match.id === values[0]).map(match => ({ status: match.status }));
+    }
+    if (query === 'select id, attendance_status, whatsapp_order from match_players where match_id = ? for update') {
+      return data.matchPlayers.filter(row => row.matchId === values[0]).map(row => ({ id: row.id,
+        attendance_status: row.attendanceStatus, whatsapp_order: row.whatsappOrder }));
+    }
+    assert.equal(query, 'update match_players set whatsapp_order = ? where match_id = ? and id = ?');
+    updates++;
+    if (failUpdate === updates) throw new Error('synthetic update failure');
+    const row = data.matchPlayers.find(row => row.matchId === values[1] && row.id === values[2]);
+    assert.ok(row);
+    row.whatsappOrder = values[0];
+    return [];
+  };
+  const sql = { begin: async callback => {
+    const before = structuredClone(data);
+    try { return await callback(tx); }
+    catch (error) { Object.assign(data, before); throw error; }
+  } };
+  const load = (file, requireFn) => {
+    const filename = path.join(process.env.SIFUP_ORDER_ROOT || repo, file);
+    const output = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    }).outputText;
+    const loaded = { exports: {} };
+    vm.runInThisContext(`(function(require,module,exports){${output}\n})`, { filename })(requireFn, loaded, loaded.exports);
+    return loaded.exports;
+  };
+  const actualRepository = load('src/lib/repository.ts', name => name === './db'
+    ? { hasDatabaseUrl: () => true, getSql: () => sql } : {});
+  const repository = { ...actualRepository, getSifupData: async () => structuredClone(data) };
+  const service = load('src/lib/roster-order.ts', name => {
+    if (name === './repository') return repository;
+    if (name === './sifup-service') return { revalidateSifupViews() {} };
+    if (name === 'next/cache') return { revalidatePath() {} };
+    throw new Error(`Unexpected dependency ${name}`);
+  });
+  return { data, matchId, wanted, service, repository, queries, updates: () => updates,
+    failAt: count => { failUpdate = count; } };
+}
+
+test('explicit roster order changes only whatsappOrder, preserves IDs and all metadata, and is a no-op on repeat', async () => {
+  const { data, matchId, wanted, service, updates } = orderFixture();
+  const before = structuredClone(data);
+  const result = await service.reorderMatchRoster({ matchId, orderedMatchPlayerIds: wanted });
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.orderedConfirmed.map(row => row.matchPlayerId), wanted);
+  assert.deepEqual(result.orderedConfirmed.map(row => row.whatsappOrder), wanted.map((_, index) => index + 1));
+  const normalized = structuredClone(data);
+  for (const row of normalized.matchPlayers) row.whatsappOrder = before.matchPlayers.find(item => item.id === row.id).whatsappOrder;
+  assert.deepEqual(normalized, before);
+  assert.deepEqual(data.matchPlayers.filter(row => !wanted.includes(row.id)), before.matchPlayers.filter(row => !wanted.includes(row.id)));
+  const after = structuredClone(data);
+  const count = updates();
+  assert.equal((await service.reorderMatchRoster({ matchId, orderedMatchPlayerIds: wanted })).changed, false);
+  assert.equal(updates(), count);
+  assert.deepEqual(data, after);
+});
+
+test('explicit roster order validates exact complete confirmed set in service and live locked repository', async () => {
+  for (const invalid of ['empty', 'duplicate', 'missing', 'out', 'other-match', 'unknown', 'closed']) {
+    const { data, matchId, wanted, service, repository, updates } = orderFixture();
+    let ids = [...wanted];
+    if (invalid === 'empty') ids = [];
+    if (invalid === 'duplicate') ids[1] = ids[0];
+    if (invalid === 'missing') ids.pop();
+    if (invalid === 'out') ids[1] = 'excluded-1';
+    if (invalid === 'other-match') ids[1] = 'other-match-row';
+    if (invalid === 'unknown') ids[1] = 'unknown';
+    if (invalid === 'closed') data.matches[0].status = 'roster_locked';
+    const before = structuredClone(data);
+    await assert.rejects(() => service.reorderMatchRoster({ matchId, orderedMatchPlayerIds: ids }));
+    await assert.rejects(() => repository.reorderConfirmedMatchPlayers(matchId, ids));
+    assert.equal(updates(), 0);
+    assert.deepEqual(data, before);
+  }
+  const { data, matchId, wanted, service, repository, updates } = orderFixture();
+  await assert.rejects(() => service.reorderMatchRoster({ orderedMatchPlayerIds: wanted }));
+  await assert.rejects(() => service.reorderMatchRoster({ matchId: 'missing', orderedMatchPlayerIds: wanted }));
+  const before = structuredClone(data);
+  repository.getSifupData = async () => { const snapshot = structuredClone(data); data.matchPlayers[0].attendanceStatus = 'out'; return snapshot; };
+  await assert.rejects(() => service.reorderMatchRoster({ matchId, orderedMatchPlayerIds: wanted }));
+  before.matchPlayers[0].attendanceStatus = 'out';
+  assert.deepEqual(data, before);
+  assert.equal(updates(), 0);
+});
+
+test('explicit roster order transaction rolls back partial errors without delete/insert or repricing', async () => {
+  const { data, matchId, wanted, service, failAt, queries } = orderFixture();
+  const before = structuredClone(data);
+  failAt(2);
+  await assert.rejects(() => service.reorderMatchRoster({ matchId, orderedMatchPlayerIds: wanted }), /synthetic/);
+  assert.deepEqual(data, before);
+  assert.ok(queries.every(query => !/delete|insert|updated_at|amount_|payment|note|set attendance|set team/.test(query)));
+});
+
+test('explicit roster order summary has slots11-14 empty without Libre and keeps galleta/out separate', async () => {
+  const { data, matchId, wanted, service } = orderFixture();
+  await service.reorderMatchRoster({ matchId, orderedMatchPlayerIds: wanted });
+  const { matchSummaryMessage } = serviceRequire('./whatsapp.ts');
+  const text = matchSummaryMessage(data.matches[0], data.matchPlayers.filter(row => row.matchId === matchId), data.players, data.monthlyPayments);
+  assert.doesNotMatch(text, /libre/i);
+  for (let index = 1; index <= 10; index++) assert.match(text, new RegExp(`(?:^|\\n) *${index}· Ordered ${index}(?:\\n|$)`));
+  for (let index = 11; index <= 14; index++) assert.match(text, new RegExp(`(?:^|\\n)${index}· *(?:\\n|$)`));
+  assert.ok(text.indexOf('Ordered 10') < text.indexOf('Galletas abiertas'));
+  assert.ok(text.indexOf('Galletas abiertas') < text.indexOf('Excluded 0'));
+  assert.ok(text.indexOf('No pueden') < text.indexOf('Excluded 1'));
+});
+
+test('explicit roster order real SDK descriptor requires exact IDs and authenticates before writing', async () => {
+  const { matchId, wanted, service, updates } = orderFixture();
+  const route = rosterRoute({}, service);
+  const prior = process.env.SIFUP_MCP_TOKEN;
+  const token = 'synthetic-order-only';
+  const request = (method, params, auth = token) => new Request('http://localhost/mcp', {
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${auth}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  try {
+    process.env.SIFUP_MCP_TOKEN = token;
+    assert.equal((await route.POST(request('tools/list', {}, 'wrong'))).status, 401);
+    assert.equal(updates(), 0);
+    const listed = (await (await route.POST(request('tools/list', {}))).json()).result.tools;
+    const descriptor = listed.find(tool => tool.name === 'reorder_match_roster');
+    assert.deepEqual(descriptor.inputSchema.required, ['matchId', 'orderedMatchPlayerIds']);
+    assert.deepEqual(Object.keys(descriptor.inputSchema.properties), ['matchId', 'orderedMatchPlayerIds']);
+    assert.equal(descriptor.annotations.idempotentHint, true);
+    const call = async args => (await (await route.POST(request('tools/call', { name: 'reorder_match_roster', arguments: args }))).json()).result;
+    assert.equal((await call({ orderedMatchPlayerIds: wanted })).isError, true);
+    assert.equal(updates(), 0);
+    assert.equal((await call({ matchId, orderedMatchPlayerIds: wanted })).structuredContent.changed, true);
+    assert.equal((await call({ matchId, orderedMatchPlayerIds: wanted })).structuredContent.changed, false);
+  } finally {
+    if (prior === undefined) delete process.env.SIFUP_MCP_TOKEN;
+    else process.env.SIFUP_MCP_TOKEN = prior;
   }
 });
 
@@ -619,7 +916,7 @@ test('MCP contract: add_player_to_match.amountDue is a real zod schema — optio
     if (name === '@modelcontextprotocol/sdk/server/mcp.js') return { McpServer: FakeMcpServer };
     if (name === '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js') return { WebStandardStreamableHTTPServerTransport: FakeTransport };
     if (name === 'zod') return serviceRequire('zod');
-    if (name === '@/lib/sifup-service' || name === '@/lib/court-payment-service') return noopToolStub;
+    if (name === '@/lib/sifup-service' || name === '@/lib/court-payment-service' || name === '@/lib/roster-order') return noopToolStub;
     if (name === '@/lib/sifup-constants') return { PER_MATCH_AMOUNT: 5000, PUBLIC_BASE_URL: 'https://example.test' };
     if (name === '@/lib/oauth-policy') return { buildResourceMetadataChallenge: () => '' };
     return serviceRequire(name);
