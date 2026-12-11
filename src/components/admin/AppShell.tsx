@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { LogIn, LogOut } from "lucide-react";
@@ -14,25 +17,64 @@ export function AppShell({
   isAdmin: boolean;
   canPayments: boolean;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const restoreFocus = useRef(true);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const sidebar = sidebarRef.current;
+    const trigger = triggerRef.current;
+    sidebar?.querySelector<HTMLButtonElement>(".sidebar-close")?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A native dialog in the top layer owns Escape and Tab while open.
+      if (event.defaultPrevented || document.querySelector("dialog:modal")) return;
+      if (event.key === "Escape") { event.preventDefault(); setMenuOpen(false); }
+      else if (event.key === "Tab" && sidebar) {
+        const controls = Array.from(sidebar.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+        const first = controls[0], last = controls[controls.length - 1];
+        if (!first || !last) return;
+        if (!sidebar.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
+        else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    };
+    const media = window.matchMedia("(max-width: 1180px)");
+    const onResize = () => { if (!media.matches) { restoreFocus.current = false; setMenuOpen(false); } };
+    document.addEventListener("keydown", onKeyDown);
+    media.addEventListener("change", onResize);
+    onResize();
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      media.removeEventListener("change", onResize);
+      if (restoreFocus.current) trigger?.focus();
+      restoreFocus.current = true;
+    };
+  }, [menuOpen]);
   return (
     <AuthModeProvider isAdmin={isAdmin}>
-      <input className="menu-toggle" type="checkbox" id="menu-toggle" aria-label="Abrir menu" />
-      <div className="shell">
-        <header className="mobile-header">
+      <div className={`shell${menuOpen ? " menu-open" : ""}`}>
+        <header className="mobile-header" inert={menuOpen}>
           <Link className="mobile-brand" href="/dashboard" aria-label="SIFUP">
             <Image src="/brand/sifup-logo-preferred.png" alt="SIFUP" width={1015} height={600} />
           </Link>
-          <label className="hamburger" htmlFor="menu-toggle" aria-label="Abrir menu">
+          <button ref={triggerRef} type="button" className="hamburger" aria-label="Abrir menú" aria-expanded={menuOpen} aria-controls="main-sidebar" onClick={() => setMenuOpen(true)}>
             <span></span>
-          </label>
+          </button>
         </header>
 
-        <label className="menu-scrim" htmlFor="menu-toggle" aria-hidden="true"></label>
+        <div className="menu-scrim" aria-hidden="true" onClick={() => setMenuOpen(false)}></div>
 
-        <aside className="sidebar" aria-label="Menu principal">
-          <label className="sidebar-close" htmlFor="menu-toggle" aria-label="Cerrar menu">
+        <aside id="main-sidebar" ref={sidebarRef} className="sidebar" aria-label="Menú principal" onClick={(event) => {
+          const link = (event.target as HTMLElement).closest("a[href]");
+          if (menuOpen && link && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0) {
+            restoreFocus.current = false;
+            setMenuOpen(false);
+          }
+        }}>
+          <button type="button" className="sidebar-close" onClick={() => setMenuOpen(false)}>
             Cerrar
-          </label>
+          </button>
 
           <Link className="brand" href="/dashboard" aria-label="SIFUP">
             <Image src="/brand/sifup-logo-preferred.png" alt="SIFUP" width={1015} height={600} />
@@ -56,13 +98,9 @@ export function AppShell({
             )}
           </div>
 
-          <div className="sidebar-note">
-            <strong>Design system</strong>
-            <span>Futbol de barrio organizado: verde cancha, noche, textura, deuda visible y ranking vivo.</span>
-          </div>
         </aside>
 
-        <main className="content">{children}</main>
+        <main className="content" inert={menuOpen}>{children}</main>
       </div>
     </AuthModeProvider>
   );

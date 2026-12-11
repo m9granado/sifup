@@ -34,7 +34,7 @@ export function matchSummaryMessage(match: Match, rows: MatchPlayer[], players: 
     const player = official[index];
     const num = String(index + 1).padStart(2, " ");
     if (!player) return `${num}· `;
-    const isGalleta = !isMonthlyMatchRow(player, players, match.monthKey, monthlyPayments);
+    const isGalleta = typeof match.totalCost === "number" && !isMonthlyMatchRow(player, players, match.monthKey, monthlyPayments);
     return `${num}· ${player.name}${isGalleta ? " 🍪" : ""}`;
   });
 
@@ -42,7 +42,7 @@ export function matchSummaryMessage(match: Match, rows: MatchPlayer[], players: 
   const benchSlots = Math.max(bench.length, MIN_SLOTS);
   const benchLines = Array.from({ length: benchSlots }, (_, index) => {
     const row = bench[index];
-    return row ? `${index + 1}· ${row.name}${!isMonthlyMatchRow(row, players, match.monthKey, monthlyPayments) ? " 🍪" : ""}` : `${index + 1}.`;
+    return row ? `${index + 1}· ${row.name}${typeof match.totalCost === "number" && !isMonthlyMatchRow(row, players, match.monthKey, monthlyPayments) ? " 🍪" : ""}` : `${index + 1}.`;
   });
   const benchBlock = `*Banca* 🪑🪑🪑\n${benchLines.join("\n")}`;
 
@@ -87,7 +87,7 @@ export function teamsMessage(match: Match, players: MatchPlayer[], knownPlayers:
   const confirmed = players.filter((player) => player.attendanceStatus === "confirmed");
   const teamA = sortByWhatsappOrder(confirmed.filter((player) => player.team === "A"));
   const teamB = sortByWhatsappOrder(confirmed.filter((player) => player.team === "B"));
-  const playerLabel = (player: MatchPlayer) => `${!isMonthlyMatchRow(player, knownPlayers, match.monthKey, monthlyPayments) ? "🍪 " : ""}#${whatsappOrderFor(player)} ${player.name}`;
+  const playerLabel = (player: MatchPlayer) => `${typeof match.totalCost === "number" && !isMonthlyMatchRow(player, knownPlayers, match.monthKey, monthlyPayments) ? "🍪 " : ""}#${whatsappOrderFor(player)} ${player.name}`;
   return `SIFUP - Equipos ${match.date}\n\nEquipo Rojo:\n${teamA.map((player) => `- ${playerLabel(player)}`).join("\n") || "- Por asignar"}\n\nEquipo Amarillo:\n${teamB.map((player) => `- ${playerLabel(player)}`).join("\n") || "- Por asignar"}`;
 }
 

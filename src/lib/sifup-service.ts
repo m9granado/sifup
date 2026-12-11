@@ -1241,7 +1241,7 @@ export type UpdateMatchInput = {
   courtPrepaid?: boolean;
 };
 
-export async function updateMatch(input: UpdateMatchInput) {
+export async function updateMatch(input: UpdateMatchInput, canEditFinances = true) {
   const data = await getSifupData();
   const match = resolveMatch(data.matches, input);
   if (!match) throw new Error("No hay partido para actualizar.");
@@ -1264,7 +1264,7 @@ export async function updateMatch(input: UpdateMatchInput) {
     updatedAt: now,
   };
 
-  await saveMatch(updatedMatch);
+  await saveMatch(updatedMatch, canEditFinances);
   revalidateSifupViews(updatedMatch.id);
 
   const rows = data.matchPlayers.filter((r) => r.matchId === match.id);

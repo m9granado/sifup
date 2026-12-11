@@ -186,6 +186,78 @@ function loadCloseModule(file: string, dependencies: Record<string, unknown>, ex
   return loaded.exports;
 }
 
+test("acciones propagan capacidad de pagos y no devuelven datos financieros a matches", async () => {
+  const writes: unknown[][] = [];
+  let finance = false;
+  let savedPlayerFinance: boolean | undefined;
+  let update: Record<string, unknown> | undefined;
+  const actions = loadCloseModule("../app/actions.ts", {
+    "@/lib/auth": { requirePermission: async (p: string) => { assert.notEqual(p, "payments"); }, hasPermission: async () => finance },
+    "@/lib/repository": { saveMatchWithPlayers: async (...args: unknown[]) => { writes.push(args); }, saveMatchPlayers: async (...args: unknown[]) => { writes.push(args); }, savePlayer: async (_p: unknown, _g: unknown, finance: boolean) => { savedPlayerFinance = finance; } },
+    "@/lib/sifup-service": { updateMatch: async (input: Record<string, unknown>) => { update = input; return { match: { id: "m" }, secret: 123 }; }, revalidateSifupViews: () => {} },
+  }) as typeof import("../app/actions");
+  assert.equal(await actions.saveMatchAction({ id: "m" } as Match, []), undefined);
+  assert.equal(await actions.saveMatchDetailAction("m", []), undefined);
+  await actions.savePlayerAction({ id: "p" } as import("./types").Player);
+  const result = await actions.updateMatchAction({ matchId: "m", status: "confirmed", courtCost: 99, courtPrepaid: true });
+  assert.equal(writes[0][3], false);
+  assert.equal(writes[1][3], false);
+  assert.equal(savedPlayerFinance, false);
+  assert.deepEqual(update, { matchId: "m", status: "confirmed" });
+  assert.equal(result, undefined);
+  finance = true;
+  await actions.saveMatchAction({ id: "m" } as Match, []);
+  await actions.saveMatchDetailAction("m", []);
+  assert.equal(writes[2][3], true);
+  assert.equal(writes[3][3], true);
+});
+
+test("persistencia mock selectiva preserva finanzas, rechaza borrado y aplica defaults fiables", async () => {
+  const calls: { sql: string; values: unknown[] }[] = [];
+  const previous = { id: "r", player_id: "p", payment_status: "paid", amount_due: 5000, amount_paid: 3000, paid_at: "receipt", paid_date: "2026-01-01" };
+  const query = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const sql = strings.join("?").replace(/\s+/g, " ");
+    calls.push({ sql, values });
+    if (sql.includes("from club_finances")) return [{ court_cost: 42000 }];
+    if (sql.includes("from match_players where match_id") && sql.includes("for update")) return [previous];
+    if (sql.includes("as monthly")) return [{ monthly: false }];
+    if (sql.includes("select id, paid_at")) return [];
+    return [];
+  };
+  const db = Object.assign(query, { begin: async (fn: (tx: typeof query) => Promise<void>) => fn(query) });
+  const repository = loadCloseModule("./repository.ts", { "./db": { getSql: () => db, hasDatabaseUrl: () => true }, "./sifup-constants": { PER_MATCH_AMOUNT: 5000, COURT_COST: 35000, squadTargetFor: () => 12 } }) as typeof import("./repository");
+  const match = { id: "m", totalCost: 999, courtCost: 999, courtPrepaid: false } as Match;
+  const existing = { id: "r", matchId: "m", playerId: "p", name: "A", attendanceStatus: "out", amountDue: 999, amountPaid: 999, paymentStatus: "unpaid" } as MatchPlayer;
+  const added = { ...existing, id: "new", playerId: undefined, attendanceStatus: "confirmed" } as MatchPlayer;
+  await repository.saveMatchWithPlayers(match, [existing, added], undefined, false);
+  const matchWrite = calls.find(c => c.sql.includes("insert into matches"))!;
+  assert.match(matchWrite.sql, /total_cost = case when \? then excluded.total_cost else matches.total_cost end/);
+  assert.deepEqual([matchWrite.values[5], matchWrite.values[8], matchWrite.values[9]], [42000, 42000, true]);
+  const update = calls.find(c => c.sql.includes("update match_players set player_id"))!;
+  assert.doesNotMatch(update.sql, /amount_due|amount_paid|payment_status|paid_at|paid_date/);
+  assert.ok(!update.values.includes(999));
+  const insert = calls.find(c => c.sql.includes("insert into match_players"))!;
+  assert.deepEqual(insert.values.slice(6, 11), ["unpaid", 5000, 0, null, null]);
+  await assert.rejects(repository.saveMatchPlayers("m", [], undefined, false), /permiso de pagos/);
+  await assert.rejects(repository.saveMatchPlayers("m", [{ ...existing, playerId: "other" }], undefined, false), /reasignar/);
+  calls.length = 0;
+  await repository.saveMatchPlayers("m", [existing], undefined, true);
+  assert.ok(calls.some(c => c.sql.includes("delete from match_players where match_id")));
+  const financialInsert = calls.find(c => c.sql.includes("insert into match_players"))!;
+  assert.ok(financialInsert.values.includes(999));
+});
+
+test("SQL de jugador sin pagos conserva plan existente y asigna default al nuevo", async () => {
+  const calls: { sql: string; values: unknown[] }[] = [];
+  const query = async (strings: TemplateStringsArray, ...values: unknown[]) => { calls.push({ sql: strings.join("?").replace(/\s+/g, " "), values }); return []; };
+  const sql = Object.assign(query, { begin: async (fn: (tx: typeof query) => Promise<void>) => fn(query) });
+  const repository = loadCloseModule("./repository.ts", { "./db": { getSql: () => sql, hasDatabaseUrl: () => true } }) as typeof import("./repository");
+  await repository.savePlayer({ id: "p", paymentPlan: "monthly" } as import("./types").Player, undefined, false);
+  assert.match(calls[0].sql, /payment_plan = case when \? then excluded.payment_plan else players.payment_plan end/);
+  assert.equal(calls[0].values[4], "perMatch");
+  assert.ok(calls[0].values.includes(false));
+});
+
 function closeRepositoryFixture(failMatchWrite = false) {
   let state = closeFixture();
   const queries: string[] = [];

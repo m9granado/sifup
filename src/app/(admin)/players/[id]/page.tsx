@@ -1,5 +1,5 @@
 import { PlayerDetailPage } from "@/components/admin/PlayersView";
-import { getSifupData } from "@/lib/repository";
+import { getClientSifupData } from "@/lib/client-sifup-data";
 import { getPlayerLogin, hasPermission } from "@/lib/auth";
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
@@ -9,7 +9,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   return (
     <PlayerDetailPage
       id={id}
-      initialData={await getSifupData()}
+      initialData={await getClientSifupData()}
       playerLogin={playerLogin}
       canManageLogins={canManageLogins}
     />

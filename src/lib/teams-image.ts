@@ -243,7 +243,7 @@ export async function downloadTeamsChallengeImage(input: TeamsImageInput, fileNa
 export type StandingsImageRow = {
   player: string;
   nickname: string;
-  plan: "monthly" | "perMatch";
+  plan: "monthly" | "perMatch" | undefined;
   shortName: string;
   isGoalkeeper: boolean;
   points: number;
@@ -312,13 +312,13 @@ export async function downloadStandingsImage(rows: StandingsImageRow[]) {
     ctx.font = "black 14px sans-serif";
     ctx.fillText(String(index + 1), 30, y + 28);
 
-    const isGalleta = row.plan !== "monthly";
-    ctx.fillStyle = isGalleta ? "#64748b" : index < 3 ? "#eab308" : "#12d69a";
+    const isGalleta = row.plan === "perMatch";
+    ctx.fillStyle = row.plan === undefined ? "#334155" : isGalleta ? "#64748b" : index < 3 ? "#eab308" : "#12d69a";
     ctx.beginPath();
     ctx.arc(80, y + 24, 16, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = isGalleta ? COLORS.white : "#05110e";
+    ctx.fillStyle = row.plan === undefined || isGalleta ? COLORS.white : "#05110e";
     ctx.font = "black 11px sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(row.shortName ? row.shortName.toUpperCase() : row.player.slice(0, 2).toUpperCase(), 80, y + 28);
@@ -330,7 +330,7 @@ export async function downloadStandingsImage(rows: StandingsImageRow[]) {
 
     ctx.fillStyle = "#70a090";
     ctx.font = "500 11px sans-serif";
-    ctx.fillText(row.nickname || (row.plan === "monthly" ? "Oficial" : "Galleta"), 110, y + 36);
+    ctx.fillText(row.nickname || (row.plan === "monthly" ? "Oficial" : row.plan === "perMatch" ? "Galleta" : "Jugador"), 110, y + 36);
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#eab308";

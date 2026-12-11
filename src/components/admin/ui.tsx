@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Clipboard, MessageCircle, Save, Shield, X } from "lucide-react";
 import { mergePlayersAction, setMonthlyRosterAction } from "@/app/actions";
 import { buildRankedTeamRows, standingForMatchRow, type PlayerStanding, type TeamAssignableRow } from "@/lib/standings";
@@ -114,7 +114,7 @@ export function Button({
   const variants = {
     primary: "bg-(--green) text-(--bg-deep) hover:bg-(--green-dark) hover:text-white border-(--green)",
     secondary: "bg-white/[0.06] text-white hover:bg-white/[0.12] border-(--border)",
-    danger: "bg-(--red) text-white hover:bg-red-600 border-(--red)",
+    danger: "bg-red-700 text-white hover:bg-red-800 border-red-700",
   };
   return (
     <button
@@ -238,15 +238,26 @@ export function CopyBlock({ title, text }: { title: string; text: string }) {
 }
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, []);
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center" onClick={onClose}>
+    <dialog ref={dialogRef} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }} className="modal-dialog">
       <div
         className="panel w-full max-w-lg overflow-auto rounded-b-none rounded-t-2xl sm:rounded-2xl"
         style={{ maxHeight: "calc(90dvh - env(safe-area-inset-bottom, 0px))", paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
-        onClick={(event) => event.stopPropagation()}
+
       >
         <div className="sticky top-0 mb-3 flex items-center justify-between gap-3 bg-(--panel) px-4 pt-4">
-          <h2 className="text-lg font-black text-white">{title}</h2>
+          <h2 id={titleId} className="text-lg font-black text-white">{title}</h2>
           <button type="button" onClick={onClose} className="rounded-md p-1 text-(--muted) hover:bg-white/[0.08] hover:text-white" aria-label="Cerrar">
             <X size={18} />
           </button>
@@ -255,7 +266,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
           {children}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -325,7 +336,7 @@ export function Input({ label, value, onChange, type = "text" }: { label: string
         type={type}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="h-10 w-full rounded-md border border-(--border) bg-(--panel-strong) px-3 text-sm text-white outline-none focus:border-(--green) focus:ring-4 focus:ring-(--green)/20"
+        className="h-10 w-full rounded-md border border-(--border) bg-(--panel-strong) px-3 text-sm text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--lime)"
       />
     </label>
   );

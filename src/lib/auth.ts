@@ -4,13 +4,14 @@ import { createHmac, timingSafeEqual, randomBytes, scryptSync } from "crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { getSql } from "@/lib/db";
+import { resolveSessionSecret } from "@/lib/session-secret";
 
 const COOKIE_NAME = "sifup_session";
 export type Permission = "dashboard" | "matches" | "players" | "payments" | "standings" | "users";
 export type SessionUser = { id: string; email: string; role: "admin" | "member"; permissions: Permission[] };
 
 function getSecret() {
-  return process.env.SESSION_SECRET || "dev-only-change-me";
+  return resolveSessionSecret(process.env.SESSION_SECRET, process.env.NODE_ENV);
 }
 
 function sign(value: string) {

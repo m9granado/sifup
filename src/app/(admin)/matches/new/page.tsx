@@ -1,8 +1,8 @@
 import { NewMatchPage } from "@/components/admin/MatchesView";
 import { requireAdmin } from "@/lib/auth";
-import { getSifupData } from "@/lib/repository";
+import { getClientSifupData } from "@/lib/client-sifup-data";
 
 export default async function Page() {
   await requireAdmin();
-  return <NewMatchPage initialData={await getSifupData()} />;
+  return <NewMatchPage initialData={await getClientSifupData()} />;
 }

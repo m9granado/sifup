@@ -153,13 +153,15 @@ function NewMatchRoyalTeamSuggestion<T extends RoyalAssignableRow>({
               <div className="flex items-center gap-2">
                 <input
                   value={teams[teamIndex].name}
+                  aria-label={`Nombre del equipo ${teamIndex + 1}`}
                   onChange={(event) => onRenameTeam(teamIndex as 0 | 1 | 2, event.target.value)}
-                  className="min-w-0 flex-1 rounded-md border border-white/10 bg-black/20 px-2 py-1 text-xs font-black uppercase tracking-wide text-white outline-none"
+                  className="min-w-0 flex-1 rounded-md border border-white/10 bg-black/20 px-2 py-1 text-sm font-black uppercase tracking-wide text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-(--green)"
                 />
                 <select
                   value={teams[teamIndex].color}
+                  aria-label={`Color del equipo ${teamIndex + 1}`}
                   onChange={(event) => onRecolorTeam(teamIndex as 0 | 1 | 2, event.target.value as MatchTeamColor)}
-                  className="rounded-md border border-white/10 bg-black/20 px-1 py-1 text-[10px] font-bold text-white outline-none"
+                  className="rounded-md border border-white/10 bg-black/20 px-1 py-1 text-sm font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-(--green)"
                 >
                   {(Object.keys(MATCH_TEAM_COLOR_LABEL) as MatchTeamColor[]).map((color) => (
                     <option key={color} value={color}>{MATCH_TEAM_COLOR_LABEL[color]}</option>
@@ -193,7 +195,7 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
   const { data, commit } = useSifupData(initialData);
   const [isPending, startTransition] = useTransition();
   const [raw, setRaw] = useState(sampleInput);
-  const [match, setMatch] = useState({ date: "", time: "21:00", location: "", totalCost: COURT_COST, notes: "" });
+  const [match, setMatch] = useState({ date: "", time: "21:00", location: "", totalCost: data.clubFinance.courtCost ?? COURT_COST, notes: "" });
   const [rows, setRows] = useState<Omit<MatchPlayer, "id" | "matchId" | "createdAt" | "updatedAt">[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [matchFormat, setMatchFormat] = useState<MatchFormat>(DEFAULT_MATCH_FORMAT);
@@ -211,7 +213,7 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
 
   function parse() {
     const parsed = parseWhatsAppList(raw, PER_MATCH_AMOUNT);
-    setMatch({ ...parsed.match, totalCost: COURT_COST });
+    setMatch((current) => ({ ...parsed.match, totalCost: current.totalCost }));
     setRows(balanceRows(parsed.players));
     setErrors(parsed.errors);
   }
@@ -244,10 +246,10 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
       time: match.time,
       location: match.location || "Por definir",
       status: "open",
-      totalCost: Number(match.totalCost) || COURT_COST,
+      totalCost: Number(match.totalCost),
       weekLabel: weekLabel(match.date),
       monthKey: monthKey(match.date),
-      courtCost: COURT_COST,
+      courtCost: data.clubFinance.courtCost ?? COURT_COST,
       courtPrepaid: true,
       notes: match.notes,
       matchFormat,
@@ -309,6 +311,7 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
           <button
             key={format}
             type="button"
+            aria-pressed={matchFormat === format}
             onClick={() => setMatchFormat(format)}
             className={`rounded px-3 py-1.5 transition ${matchFormat === format ? "bg-(--green) text-black" : "text-(--muted) hover:text-white"}`}
           >
@@ -320,6 +323,7 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
         <Card className="space-y-3">
           <textarea
             value={raw}
+            aria-label="Lista de jugadores de WhatsApp"
             onChange={(event) => setRaw(event.target.value)}
             className="min-h-72 w-full rounded-md border border-(--border) bg-(--panel-strong) p-3 text-sm text-white outline-none focus:border-(--green) focus:ring-4 focus:ring-(--green)/20"
           />
@@ -442,13 +446,13 @@ function EditableRows({
           <tbody className="divide-y divide-white/10">
             {rows.map((row, index) => (
               <tr key={`${row.name}-${index}`}>
-                <td className="py-2 pr-2"><input className="h-9 w-16 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" type="number" value={row.whatsappOrder || index + 1} onChange={(event) => updateRow(index, { whatsappOrder: Number(event.target.value) })} /></td>
-                <td className="py-2 pr-2"><input className="h-9 w-44 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" value={row.name} onChange={(event) => updateRow(index, { name: event.target.value })} /></td>
-                <td className="py-2 pr-2"><select className="h-9 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" value={row.paymentStatus} onChange={(event) => updateRow(index, { paymentStatus: event.target.value as PaymentStatus })}><option value="paid">Pagado</option><option value="unpaid">No pagado</option><option value="promised">Prometido</option></select></td>
-                <td className="py-2 pr-2"><input className="h-9 w-24 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" type="number" value={row.amountDue} onChange={(event) => updateRow(index, { amountDue: Number(event.target.value) })} /></td>
-                <td className="py-2 pr-2"><input className="h-9 w-24 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" type="number" value={row.amountPaid} onChange={(event) => updateRow(index, { amountPaid: Number(event.target.value) })} /></td>
-                {showTeamColumn ? <td className="py-2 pr-2"><select className="h-9 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" value={row.team} onChange={(event) => updateRow(index, { team: event.target.value as Team })}><option value="none">Sin equipo</option><option value="A">Rojo</option><option value="B">Amarillo</option></select></td> : null}
-                <td className="py-2 pr-2"><input className="h-9 w-44 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" value={row.note} onChange={(event) => updateRow(index, { note: event.target.value })} /></td>
+                <td className="py-2 pr-2"><input aria-label={`Orden WhatsApp de jugador ${index + 1}`} className="h-9 w-16 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" type="number" value={row.whatsappOrder || index + 1} onChange={(event) => updateRow(index, { whatsappOrder: Number(event.target.value) })} /></td>
+                <td className="py-2 pr-2"><input aria-label={`Jugador de jugador ${index + 1}`} className="h-9 w-44 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" value={row.name} onChange={(event) => updateRow(index, { name: event.target.value })} /></td>
+                <td className="py-2 pr-2"><select aria-label={`Pago de jugador ${index + 1}`} className="h-9 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" value={row.paymentStatus} onChange={(event) => updateRow(index, { paymentStatus: event.target.value as PaymentStatus })}><option value="paid">Pagado</option><option value="unpaid">No pagado</option><option value="promised">Prometido</option></select></td>
+                <td className="py-2 pr-2"><input aria-label={`Debe de jugador ${index + 1}`} className="h-9 w-24 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" type="number" value={row.amountDue} onChange={(event) => updateRow(index, { amountDue: Number(event.target.value) })} /></td>
+                <td className="py-2 pr-2"><input aria-label={`Pagado de jugador ${index + 1}`} className="h-9 w-24 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" type="number" value={row.amountPaid} onChange={(event) => updateRow(index, { amountPaid: Number(event.target.value) })} /></td>
+                {showTeamColumn ? <td className="py-2 pr-2"><select aria-label={`Equipo de jugador ${index + 1}`} className="h-9 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" value={row.team} onChange={(event) => updateRow(index, { team: event.target.value as Team })}><option value="none">Sin equipo</option><option value="A">Rojo</option><option value="B">Amarillo</option></select></td> : null}
+                <td className="py-2 pr-2"><input aria-label={`Nota de jugador ${index + 1}`} className="h-9 w-44 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white" value={row.note} onChange={(event) => updateRow(index, { note: event.target.value })} /></td>
               </tr>
             ))}
           </tbody>

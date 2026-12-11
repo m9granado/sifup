@@ -26,26 +26,14 @@ export function StandingsPage({ initialData }: InitialDataProps) {
         id: player.id,
         player: player.name,
         nickname: player.nickname,
-        plan: (isPlayerMonthlyForMonth(player.id, rankingMonth, data.players, data.monthlyPayments) ? "monthly" : "perMatch") as PaymentPlan,
+        plan: data.clubFinance.id ? (isPlayerMonthlyForMonth(player.id, rankingMonth, data.players, data.monthlyPayments) ? "monthly" : "perMatch") as PaymentPlan : undefined,
         shortName: player.shortName,
         isGoalkeeper: player.isGoalkeeper,
         ...stats,
       };
     }).sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.played - a.played);
 
-    let lastMonthlyIndex = -1;
-    for (let i = baseStandings.length - 1; i >= 0; i--) {
-      if (baseStandings[i].plan === "monthly") {
-        lastMonthlyIndex = i;
-        break;
-      }
-    }
-
-    if (lastMonthlyIndex === -1) {
-      return baseStandings;
-    }
-
-    return baseStandings.slice(0, lastMonthlyIndex + 1);
+    return baseStandings;
   }, [data]);
 
   const upcomingMatch = useMemo(() => nextMatch(data.matches), [data.matches]);
@@ -129,7 +117,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
             <strong>Tabla viva de los martes</strong>
           </div>
           <h1>Rankings</h1>
-          <p>Vision general, resultados y rendimiento acumulado por jugador, con deudas e invitados acotados.</p>
+          <p>Vision general, resultados y rendimiento acumulado por jugador.</p>
         </div>
         <div className="hero-metrics" aria-label="Vision general">
           <article className="metric cyan">
@@ -162,7 +150,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
                   <span className="medal"><Medal size={14} /></span>
                   <div className="podium-card-name-group">
                     <h3>{row.player}</h3>
-                    <p>{row.nickname || (row.plan === "monthly" ? "Oficial" : "Galleta")}</p>
+                    <p>{row.nickname || (data.clubFinance.id ? (row.plan === "monthly" ? "Oficial" : "Galleta") : "Jugador")}</p>
                   </div>
                 </div>
                 <div className="podium-footer">
@@ -175,15 +163,15 @@ export function StandingsPage({ initialData }: InitialDataProps) {
                           rowMp.attendanceStatus === "confirmed"
                       );
                       if (!mp || mp.team === "none") {
-                        return <div key={match.id} className="h-3 w-3 rounded-full border border-current opacity-30" title={`${match.weekLabel}: No jugó`} />;
+                        return <div key={match.id} className="h-3 w-3 rounded-full border border-current opacity-30" role="img" aria-label={`${match.weekLabel}: No jugó`} />;
                       }
                       const result = data.results.find((r) => r.matchId === match.id);
                       if (!result) {
-                        return <div key={match.id} className="h-3 w-3 rounded-full border border-current opacity-30" title={`${match.weekLabel}: No jugó`} />;
+                        return <div key={match.id} className="h-3 w-3 rounded-full border border-current opacity-30" role="img" aria-label={`${match.weekLabel}: No jugó`} />;
                       }
                       if (result.winner === "draw") {
                         return (
-                          <div key={match.id} className="flex h-3 w-3 items-center justify-center rounded-full bg-current/25 text-[8px] font-black text-current" title={`${match.weekLabel}: Empate`}>
+                          <div key={match.id} className="flex h-3 w-3 items-center justify-center rounded-full bg-current/25 text-[8px] font-black text-current" role="img" aria-label={`${match.weekLabel}: Empate`}>
                             -
                           </div>
                         );
@@ -191,13 +179,13 @@ export function StandingsPage({ initialData }: InitialDataProps) {
                       const win = result.winner === mp.team;
                       if (win) {
                         return (
-                          <div key={match.id} className="flex h-3 w-3 items-center justify-center rounded-full bg-emerald-600 text-white" title={`${match.weekLabel}: Victoria`}>
+                          <div key={match.id} className="flex h-3 w-3 items-center justify-center rounded-full bg-emerald-600 text-white" role="img" aria-label={`${match.weekLabel}: Victoria`}>
                             <Check size={8} strokeWidth={4} />
                           </div>
                         );
                       } else {
                         return (
-                          <div key={match.id} className="flex h-3 w-3 items-center justify-center rounded-full bg-red-600 text-white" title={`${match.weekLabel}: Derrota`}>
+                          <div key={match.id} className="flex h-3 w-3 items-center justify-center rounded-full bg-red-600 text-white" role="img" aria-label={`${match.weekLabel}: Derrota`}>
                             <X size={8} strokeWidth={3} />
                           </div>
                         );
@@ -220,7 +208,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
           </div>
 
           <div className="result-list">
-            {recentResults.map(({ result }, index) => {
+            {recentResults.map(({ result, match }) => {
               const winners = result.winner !== "draw"
                 ? data.matchPlayers.filter((mp) => mp.matchId === result.matchId && mp.team === result.winner && mp.attendanceStatus === "confirmed")
                 : [];
@@ -234,20 +222,20 @@ export function StandingsPage({ initialData }: InitialDataProps) {
                     <strong className="text-sm font-bold text-white">
                       {result.winner === "draw" ? "Empate" : `Ganó el equipo ${TEAM_NAME[result.winner]}`}
                     </strong>
-                    <span className="text-[11px] text-(--muted) font-medium">
-                      {index === 0 ? "Semana pasada" : `Hace ${index + 1} semanas`}
+                    <span className="text-xs text-(--muted) font-medium">
+                      {match?.date}
                     </span>
                   </div>
                   {winners.length > 0 ? (
                     <div className="flex flex-wrap gap-1 mt-1">
                       {winners.map((w) => (
-                        <span key={w.id} className="inline-flex items-center rounded bg-(--green)/15 px-1.5 py-0.5 text-[9px] font-black text-(--green) uppercase tracking-wider">
+                        <span key={w.id} className="inline-flex items-center rounded bg-(--green)/15 px-1.5 py-0.5 text-xs font-black text-(--green) uppercase tracking-wider">
                           {w.name}
                         </span>
                       ))}
                     </div>
                   ) : (
-                    <span className="text-[10px] text-(--muted) italic mt-0.5">Empate</span>
+                    <span className="text-xs text-(--muted) italic mt-0.5">{result.winner === "draw" ? "Empate" : "Sin jugadores ganadores registrados"}</span>
                   )}
                 </article>
               );
@@ -261,7 +249,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
         <div className="ranking-head">
           <div>
             <h2>Ranking general</h2>
-            <p>Ordenado por puntos, rendimiento y PJ. Acotado hasta el ultimo oficial mensual.</p>
+            <p>Ordenado por puntos, rendimiento y PJ.</p>
           </div>
           <div className="flex items-center gap-2">
             <Button onClick={handleShare} variant="secondary" className="h-9 px-3 text-xs flex items-center gap-1.5">
@@ -292,7 +280,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
                   <td>{index + 1}</td>
                   <td>
                     <div className="player">
-                      <span className={row.plan !== "monthly" ? "galleta-bubble" : undefined}>
+                      <span className={data.clubFinance.id && row.plan !== "monthly" ? "galleta-bubble" : undefined}>
                         {row.shortName ? row.shortName.toUpperCase() : row.player.slice(0, 2).toUpperCase()}
                       </span>
                       <strong>
@@ -301,7 +289,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
                             <b>{row.player}</b>
                           </Link>
                           {row.isGoalkeeper ? (
-                            <span className="inline-flex items-center rounded bg-amber-500/15 px-1 py-0.5 text-[8px] font-black text-amber-500 uppercase tracking-wider gap-0.5" title="Arquero">
+                            <span className="inline-flex items-center rounded bg-amber-500/15 px-1 py-0.5 text-xs font-black text-amber-500 uppercase tracking-wider gap-0.5" title="Arquero">
                               🧤 ARQ
                             </span>
                           ) : null}
@@ -319,7 +307,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
                             </button>
                           ) : null}
                         </div>
-                        <small>{row.plan === "monthly" ? "Oficial" : "Galleta"} · {row.form}</small>
+                        <small>{data.clubFinance.id ? `${row.plan === "monthly" ? "Oficial" : "Galleta"} · ` : ""}{row.form}</small>
                       </strong>
                     </div>
                   </td>
@@ -337,15 +325,15 @@ export function StandingsPage({ initialData }: InitialDataProps) {
                             rowMp.attendanceStatus === "confirmed"
                         );
                         if (!mp || mp.team === "none") {
-                          return <div key={match.id} className="h-5 w-5 rounded-full border border-white/[0.12] bg-transparent" title={`${match.weekLabel}: No jugó`} />;
+                          return <div key={match.id} className="h-5 w-5 rounded-full border border-white/[0.12] bg-transparent" role="img" aria-label={`${match.weekLabel}: No jugó`} />;
                         }
                         const result = data.results.find((r) => r.matchId === match.id);
                         if (!result) {
-                          return <div key={match.id} className="h-5 w-5 rounded-full border border-white/[0.12] bg-transparent" title={`${match.weekLabel}: No jugó`} />;
+                          return <div key={match.id} className="h-5 w-5 rounded-full border border-white/[0.12] bg-transparent" role="img" aria-label={`${match.weekLabel}: No jugó`} />;
                         }
                         if (result.winner === "draw") {
                           return (
-                            <div key={match.id} className="flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.12] text-[10px] font-black text-(--muted) border border-white/[0.08]" title={`${match.weekLabel}: Empate`}>
+                            <div key={match.id} className="flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.12] text-[10px] font-black text-(--muted) border border-white/[0.08]" role="img" aria-label={`${match.weekLabel}: Empate`}>
                               -
                             </div>
                           );
@@ -353,13 +341,13 @@ export function StandingsPage({ initialData }: InitialDataProps) {
                         const win = result.winner === mp.team;
                         if (win) {
                           return (
-                            <div key={match.id} className="flex h-5 w-5 items-center justify-center rounded-full bg-(--green) text-(--bg-deep)" title={`${match.weekLabel}: Victoria`}>
+                            <div key={match.id} className="flex h-5 w-5 items-center justify-center rounded-full bg-(--green) text-(--bg-deep)" role="img" aria-label={`${match.weekLabel}: Victoria`}>
                               <Check size={11} strokeWidth={4} />
                             </div>
                           );
                         } else {
                           return (
-                            <div key={match.id} className="flex h-5 w-5 items-center justify-center rounded-full bg-(--red)/85 text-white" title={`${match.weekLabel}: Derrota`}>
+                            <div key={match.id} className="flex h-5 w-5 items-center justify-center rounded-full bg-(--red)/85 text-white" role="img" aria-label={`${match.weekLabel}: Derrota`}>
                               <X size={10} strokeWidth={3} />
                             </div>
                           );
@@ -393,7 +381,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
 
       {editingPlayer ? (
         <Modal title={`Editar ${editingPlayer.name}`} onClose={() => setEditingPlayer(null)}>
-          <PlayerEditorForm player={editingPlayer} onSave={savePlayer} players={data.players} />
+          <PlayerEditorForm player={editingPlayer} onSave={savePlayer} players={data.players} allowMerge={false} />
         </Modal>
       ) : null}
     </div>

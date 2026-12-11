@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { CalendarDays, CircleDollarSign, MapPin, Medal, Trophy } from "lucide-react";
 import { getSifupData } from "@/lib/repository";
+import { hasPermission } from "@/lib/auth";
+import { santiagoMatchTime, upcomingDashboardMatch } from "@/lib/dashboard-match-time";
 import { TEAM_NAME, squadTargetFor } from "@/lib/sifup-constants";
 import { buildStandings, pointsForMatchRow, standingForMatchRow, standingsLookup } from "@/lib/standings";
 import { formatCurrency, playerForMatchRow, sortByWhatsappOrder, summarizeMatch, whatsappOrderFor } from "@/lib/store";
@@ -12,15 +14,6 @@ function matchTime(match: { date: string; time: string }) {
   return `${match.date} ${match.time}`;
 }
 
-function matchDateTime(match: { date: string; time: string }) {
-  return new Date(`${match.date}T${match.time || "00:00"}`);
-}
-
-function upcomingMatch(matches: Match[], now: Date) {
-  return [...matches]
-    .filter((match) => matchDateTime(match) >= now)
-    .sort((a, b) => matchTime(a).localeCompare(matchTime(b)))[0];
-}
 
 function matchDateLabel(match: { weekLabel: string; date: string; time: string }) {
   return `${match.weekLabel || match.date} - ${match.time}`;
@@ -68,8 +61,9 @@ function pointsRowsForResult(rows: MatchPlayer[], winner: Winner | undefined) {
 
 export default async function Page() {
   const data = await getSifupData();
+  const canViewPayments = await hasPermission("payments");
   const now = new Date();
-  const nextMatch = upcomingMatch(data.matches, now);
+  const nextMatch = upcomingDashboardMatch(data.matches, now);
   const nextMatchRows = nextMatch ? sortByWhatsappOrder(data.matchPlayers.filter((row) => row.matchId === nextMatch.id && row.attendanceStatus === "confirmed")) : [];
   const nextMatchSummary = summarizeMatch(nextMatchRows);
   const nextMatchTarget = nextMatch ? squadTargetFor(nextMatch) : squadTargetFor({});
@@ -77,7 +71,7 @@ export default async function Page() {
 
   const resultItems: ResultWithMatch[] = data.results.flatMap((result) => {
     const match = data.matches.find((item) => item.id === result.matchId);
-    return match && matchDateTime(match) < now ? [{ result, match }] : [];
+    return match && santiagoMatchTime(match) < now.getTime() ? [{ result, match }] : [];
   });
   const lastResult = resultItems.sort((a, b) => matchTime(b.match).localeCompare(matchTime(a.match)))[0];
   const lastResultRows = lastResult ? sortByWhatsappOrder(data.matchPlayers.filter((row) => row.matchId === lastResult.match.id && row.attendanceStatus === "confirmed")) : [];
@@ -164,11 +158,11 @@ export default async function Page() {
                       </div>
                     </div>
                   </div>
-                  <div className="ml-auto max-w-sm rounded-lg border border-(--pink)/45 bg-(--pink)/12 p-4">
+                  {canViewPayments && <div className="ml-auto max-w-sm rounded-lg border border-(--pink)/45 bg-(--pink)/12 p-4">
                     <p className="text-[11px] font-black uppercase tracking-wide text-(--muted)">Falta cobrar</p>
                     <p className="mt-2 text-4xl font-black leading-none text-(--pink)">{formatCurrency(nextMatchSummary.pendingAmount)}</p>
                     <p className="mt-2 text-sm font-semibold text-(--muted)">saldo pendiente del partido</p>
-                  </div>
+                  </div>}
                 </div>
               </>
             ) : (
@@ -230,9 +224,9 @@ export default async function Page() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="truncate text-sm font-black text-white">{row.nickname || row.name}</h3>
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${row.plan === "monthly" ? "bg-(--cyan)/15 text-(--cyan)" : "bg-(--pink)/15 text-(--pink)"}`}>
+                      {canViewPayments && <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${row.plan === "monthly" ? "bg-(--cyan)/15 text-(--cyan)" : "bg-(--pink)/15 text-(--pink)"}`}>
                         {row.plan === "monthly" ? "Mensual" : "Galleta"}
-                      </span>
+                      </span>}
                     </div>
                     <p className="mt-0.5 text-xs text-(--muted)">{row.played} PJ · {row.wins} PG · {row.form}</p>
                   </div>

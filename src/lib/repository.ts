@@ -5,7 +5,7 @@ import { planSchedule, planCourtExpense, type ScheduleEntry, type CourtExpenseIn
 
 import { seedData } from "./mock-data";
 import { getSql, hasDatabaseUrl } from "./db";
-import { squadTargetFor } from "./sifup-constants";
+import { COURT_COST, PER_MATCH_AMOUNT, squadTargetFor } from "./sifup-constants";
 import { monthKey } from "./sifup-date";
 import { mergedReceipt, parsePaymentReceipt } from "./payment-receipt";
 import { planRosterClose, rosterCloseProposal, type RosterCloseChoice, type RosterCloseResult } from "./store";
@@ -374,23 +374,54 @@ async function preserveMatchReceipts(tx: TransactionSql, matchId: string, player
   });
 }
 
-export async function saveMatchWithPlayers(match: Match, players: MatchPlayer[], teams?: MatchTeam[]) {
+// Restricted saves never replace a row: only explicitly non-financial columns are writable.
+async function saveNonFinancialMatchPlayers(tx: TransactionSql, matchId: string, players: MatchPlayer[], now: string) {
+  if (players.some(row => row.matchId !== matchId) || new Set(players.map(row => row.id)).size !== players.length) throw new Error("Lista de jugadores inválida.");
+  await tx`select id from matches where id = ${matchId} for update`;
+  const existing = await tx<Pick<MatchPlayerRow, "id" | "player_id" | "payment_status" | "amount_due" | "amount_paid" | "paid_at" | "paid_date">[]>`
+    select id, player_id, payment_status, amount_due, amount_paid, paid_at, paid_date from match_players where match_id = ${matchId} for update
+  `;
+  const ids = new Set(players.map(row => row.id));
+  for (const old of existing) {
+    if (ids.has(old.id)) continue;
+    if (old.amount_due !== 0 || old.amount_paid !== 0 || old.payment_status !== "unpaid" || old.paid_at || old.paid_date) {
+      throw new Error("No se puede eliminar una fila con información de pago sin permiso de pagos.");
+    }
+    await tx`delete from match_players where match_id = ${matchId} and id = ${old.id}`;
+  }
+  for (const row of players) {
+    const old = existing.find(item => item.id === row.id);
+    if (old) {
+      if (old.player_id !== (row.playerId ?? null) && (old.amount_paid !== 0 || old.payment_status !== "unpaid" || old.paid_at || old.paid_date)) throw new Error("No se puede reasignar una fila con información de pago sin permiso de pagos.");
+      await tx`update match_players set player_id = ${row.playerId ?? null}, name = ${row.name}, phone = ${row.phone ?? ""}, attendance_status = ${row.attendanceStatus}, note = ${row.note ?? ""}, team = ${row.team ?? "none"}, team_id = ${row.teamId ?? null}, whatsapp_order = ${row.whatsappOrder ?? null}, goals = ${row.goals ?? null}, updated_at = ${row.updatedAt ?? now} where id = ${row.id} and match_id = ${matchId}`;
+    } else {
+      const monthly = await tx<{ monthly: boolean }[]>`select case when exists (select 1 from monthly_payments mp where mp.month_key = m.month_key) then exists (select 1 from monthly_payments mp where mp.month_key = m.month_key and mp.player_id = ${row.playerId ?? null}) else exists (select 1 from players p where p.id = ${row.playerId ?? null} and p.payment_plan = 'monthly') end as monthly from matches m where m.id = ${matchId}`;
+      const free = row.attendanceStatus === "out" || Boolean(monthly[0]?.monthly);
+      await tx`insert into match_players (id, match_id, player_id, name, phone, attendance_status, payment_status, amount_due, amount_paid, paid_at, paid_date, note, team, team_id, whatsapp_order, goals, created_at, updated_at)
+        values (${row.id}, ${matchId}, ${row.playerId ?? null}, ${row.name}, ${row.phone ?? ""}, ${row.attendanceStatus}, ${free ? "paid" : "unpaid"}, ${free ? 0 : PER_MATCH_AMOUNT}, ${0}, ${null}, ${null}, ${row.note ?? ""}, ${row.team ?? "none"}, ${row.teamId ?? null}, ${row.whatsappOrder ?? null}, ${row.goals ?? null}, ${row.createdAt ?? now}, ${row.updatedAt ?? now})`;
+    }
+  }
+}
+
+export async function saveMatchWithPlayers(match: Match, players: MatchPlayer[], teams?: MatchTeam[], canEditFinances = true) {
   const sql = requireDatabase();
   const now = new Date().toISOString();
   await sql.begin(async (tx) => {
+    const finance = canEditFinances ? [] : await tx<{ court_cost: number }[]>`select court_cost from club_finances order by created_at asc limit 1`;
+    const defaultCost = finance[0]?.court_cost ?? COURT_COST;
     await tx`
       insert into matches (id, match_date, match_time, location, status, total_cost, week_label, month_key, court_cost, court_prepaid, notes, match_format, squad_target, created_at, updated_at)
-      values (${match.id}, ${match.date}, ${match.time}, ${match.location}, ${match.status}, ${match.totalCost}, ${match.weekLabel}, ${match.monthKey}, ${match.courtCost}, ${match.courtPrepaid}, ${match.notes}, ${match.matchFormat}, ${squadTargetFor(match)}, ${match.createdAt}, ${match.updatedAt})
+      values (${match.id}, ${match.date}, ${match.time}, ${match.location}, ${match.status}, ${canEditFinances ? match.totalCost : defaultCost}, ${match.weekLabel}, ${match.monthKey}, ${canEditFinances ? match.courtCost : defaultCost}, ${canEditFinances ? match.courtPrepaid : true}, ${match.notes}, ${match.matchFormat}, ${squadTargetFor(match)}, ${match.createdAt}, ${match.updatedAt})
       on conflict (id) do update set
         match_date = excluded.match_date,
         match_time = excluded.match_time,
         location = excluded.location,
         status = excluded.status,
-        total_cost = excluded.total_cost,
+        total_cost = case when ${canEditFinances} then excluded.total_cost else matches.total_cost end,
         week_label = excluded.week_label,
         month_key = excluded.month_key,
-        court_cost = excluded.court_cost,
-        court_prepaid = excluded.court_prepaid,
+        court_cost = case when ${canEditFinances} then excluded.court_cost else matches.court_cost end,
+        court_prepaid = case when ${canEditFinances} then excluded.court_prepaid else matches.court_prepaid end,
         notes = excluded.notes,
         match_format = excluded.match_format,
         squad_target = excluded.squad_target,
@@ -409,6 +440,10 @@ export async function saveMatchWithPlayers(match: Match, players: MatchPlayer[],
         `;
       }
     }
+    if (!canEditFinances) {
+      await saveNonFinancialMatchPlayers(tx, match.id, players, now);
+      return;
+    }
     const preserved = await preserveMatchReceipts(tx, match.id, players);
     await tx`delete from match_players where match_id = ${match.id}`;
     for (const row of preserved) {
@@ -420,7 +455,7 @@ export async function saveMatchWithPlayers(match: Match, players: MatchPlayer[],
   });
 }
 
-export async function saveMatch(match: Match) {
+export async function saveMatch(match: Match, canEditFinances = true) {
   const sql = requireDatabase();
   await sql`
     insert into matches (id, match_date, match_time, location, status, total_cost, week_label, month_key, court_cost, court_prepaid, notes, match_format, squad_target, created_at, updated_at)
@@ -430,11 +465,11 @@ export async function saveMatch(match: Match) {
       match_time = excluded.match_time,
       location = excluded.location,
       status = excluded.status,
-      total_cost = excluded.total_cost,
+      total_cost = case when ${canEditFinances} then excluded.total_cost else matches.total_cost end,
       week_label = excluded.week_label,
       month_key = excluded.month_key,
-      court_cost = excluded.court_cost,
-      court_prepaid = excluded.court_prepaid,
+      court_cost = case when ${canEditFinances} then excluded.court_cost else matches.court_cost end,
+      court_prepaid = case when ${canEditFinances} then excluded.court_prepaid else matches.court_prepaid end,
       notes = excluded.notes,
       match_format = excluded.match_format,
       squad_target = excluded.squad_target,
@@ -489,10 +524,13 @@ export async function closeMatchRoster(matchId: string, expectedSnapshot: string
   });
 }
 
-export async function saveMatchPlayers(matchId: string, players: MatchPlayer[], result?: MatchResult) {
+export async function saveMatchPlayers(matchId: string, players: MatchPlayer[], result?: MatchResult, canEditFinances = true) {
   const sql = requireDatabase();
   const now = new Date().toISOString();
   await sql.begin(async (tx) => {
+    if (!canEditFinances) {
+      await saveNonFinancialMatchPlayers(tx, matchId, players, now);
+    } else {
     const preserved = await preserveMatchReceipts(tx, matchId, players);
     await tx`delete from match_players where match_id = ${matchId}`;
     for (const row of preserved) {
@@ -500,6 +538,7 @@ export async function saveMatchPlayers(matchId: string, players: MatchPlayer[], 
         insert into match_players (id, match_id, player_id, name, phone, attendance_status, payment_status, amount_due, amount_paid, paid_at, paid_date, note, team, team_id, whatsapp_order, goals, created_at, updated_at)
                 values (${row.id}, ${row.matchId}, ${row.playerId ?? null}, ${row.name}, ${row.phone ?? ""}, ${row.attendanceStatus}, ${row.paymentStatus}, ${row.attendanceStatus === "out" ? 0 : row.amountDue ?? 0}, ${row.amountPaid ?? 0}, ${row.paidAt ?? null}, ${row.paidDate ?? null}, ${row.note ?? ""}, ${row.team ?? "none"}, ${row.teamId ?? null}, ${row.whatsappOrder ?? null}, ${row.goals ?? null}, ${row.createdAt ?? now}, ${row.updatedAt ?? now})
       `;
+    }
     }
     await tx`update matches set updated_at = ${now} where id = ${matchId}`;
     if (result) {
@@ -594,17 +633,17 @@ export async function setMatchPlayerPaymentStatus(rowId: string, status: "paid" 
   `;
 }
 
-export async function savePlayer(player: Player, guestName?: string) {
+export async function savePlayer(player: Player, guestName?: string, canEditFinances = true) {
   const sql = requireDatabase();
   await sql.begin(async (tx) => {
     await tx`
       insert into players (id, name, nickname, phone, payment_plan, skill_level, active, short_name, is_goalkeeper, created_at, updated_at)
-      values (${player.id}, ${player.name}, ${player.nickname}, ${player.phone}, ${player.paymentPlan}, ${player.skillLevel}, ${player.active}, ${player.shortName || ""}, ${player.isGoalkeeper}, ${player.createdAt}, ${player.updatedAt})
+      values (${player.id}, ${player.name}, ${player.nickname}, ${player.phone}, ${canEditFinances ? player.paymentPlan : "perMatch"}, ${player.skillLevel}, ${player.active}, ${player.shortName || ""}, ${player.isGoalkeeper}, ${player.createdAt}, ${player.updatedAt})
       on conflict (id) do update set
         name = excluded.name,
         nickname = excluded.nickname,
         phone = excluded.phone,
-        payment_plan = excluded.payment_plan,
+        payment_plan = case when ${canEditFinances} then excluded.payment_plan else players.payment_plan end,
         skill_level = excluded.skill_level,
         active = excluded.active,
         short_name = excluded.short_name,

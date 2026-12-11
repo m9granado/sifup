@@ -1,6 +1,6 @@
 import { MatchesPage } from "@/components/admin/MatchesView";
-import { getSifupData } from "@/lib/repository";
+import { getClientSifupData } from "@/lib/client-sifup-data";
 
 export default async function Page() {
-  return <MatchesPage initialData={await getSifupData()} />;
+  return <MatchesPage initialData={await getClientSifupData()} />;
 }

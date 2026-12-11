@@ -26,7 +26,7 @@ export function MainNav({ isAdmin, canPayments }: { isAdmin: boolean; canPayment
       {items.map(({ href, label, Icon }) => {
         const active = pathname === href || pathname.startsWith(`${href}/`);
         return (
-          <Link key={href} href={href} className={active ? "active" : undefined}>
+          <Link key={href} href={href} className={active ? "active" : undefined} aria-current={active ? "page" : undefined}>
             <span>
               <Icon size={18} aria-hidden="true" />
             </span>

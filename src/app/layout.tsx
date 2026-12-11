@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "SIFUP",
-  description: "Internal football admin dashboard",
+  description: "Organización de partidos de fútbol, jugadores y resultados",
   icons: {
     icon: [
       { url: "/brand/sifup-favicon.png", type: "image/png" },
@@ -31,7 +31,7 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
+      lang="es-CL"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">{children}</body>

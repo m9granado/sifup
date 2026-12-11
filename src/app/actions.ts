@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { createSession, destroySession, validPassword, requirePermission, ensurePlayerLoginSchema } from "@/lib/auth";
+import { createSession, destroySession, validPassword, requirePermission, hasPermission, ensurePlayerLoginSchema } from "@/lib/auth";
 import { getSql, hasDatabaseUrl } from "@/lib/db";
 import { hashPassword } from "@/lib/auth";
 import { randomUUID } from "crypto";
@@ -54,12 +54,20 @@ export async function logoutAction() {
 
 export async function saveMatchAction(match: Match, rows: MatchPlayer[], teams?: MatchTeam[]) {
   await requirePermission("matches");
-  await saveMatchWithPlayers(match, rows, teams);
+  await saveMatchWithPlayers(match, rows, teams, await hasPermission("payments"));
   revalidateSifupViews(match.id);
 }
 
 export async function updateMatchAction(input: UpdateMatchInput) {
   await requirePermission("matches");
+  if (!(await hasPermission("payments"))) {
+    const safeInput = { ...input };
+    delete safeInput.courtCost;
+    delete safeInput.courtPrepaid;
+    await updateMatch(safeInput, false);
+    revalidateSifupViews(input.matchId);
+    return;
+  }
   const result = await updateMatch(input);
   revalidateSifupViews(result.match.id);
   return result;
@@ -113,7 +121,7 @@ export async function clearMatchFinalStandingAction(matchId: string) {
 
 export async function saveMatchDetailAction(matchId: string, rows: MatchPlayer[], result?: MatchResult) {
   await requirePermission("matches");
-  await saveMatchPlayers(matchId, rows, result);
+  await saveMatchPlayers(matchId, rows, result, await hasPermission("payments"));
   revalidateSifupViews(matchId);
 }
 
@@ -125,7 +133,7 @@ export async function setMatchPlayerPaymentStatusAction(rowId: string, status: "
 
 export async function savePlayerAction(player: Player, guestName?: string) {
   await requirePermission("players");
-  await savePlayer(player, guestName);
+  await savePlayer(player, guestName, await hasPermission("payments"));
   revalidateSifupViews();
 }
 

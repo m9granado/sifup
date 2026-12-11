@@ -1,6 +1,6 @@
 import { PlayersPage } from "@/components/admin/PlayersView";
-import { getSifupData } from "@/lib/repository";
+import { getClientSifupData } from "@/lib/client-sifup-data";
 
 export default async function Page() {
-  return <PlayersPage initialData={await getSifupData()} />;
+  return <PlayersPage initialData={await getClientSifupData()} />;
 }

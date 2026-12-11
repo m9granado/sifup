@@ -1,12 +1,13 @@
 import "server-only";
 
 import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { resolveSessionSecret } from "@/lib/session-secret";
 
 const CODE_TTL_SECONDS = 5 * 60;
 const REFRESH_TTL_SECONDS = 60 * 60 * 24 * 365;
 
 function getSecret() {
-  return process.env.SESSION_SECRET || "dev-only-change-me";
+  return resolveSessionSecret(process.env.SESSION_SECRET, process.env.NODE_ENV);
 }
 
 function base64url(input: Buffer | string) {

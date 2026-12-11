@@ -60,13 +60,13 @@ export function PlayersPage({ initialData }: InitialDataProps) {
       <Card className="space-y-3">
         <div>
           <h2 className="font-semibold">Jugadores</h2>
-          <p className="text-xs text-(--muted)">Oficiales y galletas en una sola tabla; ordena por cualquier columna.</p>
+          <p className="text-xs text-(--muted)">Ordena por cualquier columna.</p>
         </div>
         <PlayerDirectoryTable players={visiblePlayers} data={data} month={month} isAdmin={isAdmin} onEdit={setEditingPlayer} />
       </Card>
       {editingPlayer ? (
         <Modal title={`Editar ${editingPlayer.name}`} onClose={() => setEditingPlayer(null)}>
-          <PlayerEditorForm player={editingPlayer} onSave={savePlayer} players={data.players} />
+          <PlayerEditorForm player={editingPlayer} onSave={savePlayer} players={data.players} allowMerge={false} />
         </Modal>
       ) : null}
     </>
@@ -99,6 +99,7 @@ function PaymentHistory({ payments }: { payments: MonthlyPayment[] }) {
 type PlayerDirectorySortKey = "position" | "name" | "plan" | "nickname" | "played" | "points" | "status" | "debt";
 
 function PlayerDirectoryTable({ players, data, month, isAdmin, onEdit }: { players: Player[]; data: SifupData; month: string; isAdmin: boolean; onEdit: (player: Player) => void }) {
+  const canViewFinances = Boolean(data.clubFinance.id);
   const [sort, setSort] = useState<{ key: PlayerDirectorySortKey; direction: "asc" | "desc" }>({ key: "name", direction: "asc" });
   const rows = players.map((player) => {
     const isMonthly = isPlayerMonthlyForMonth(player.id, month, data.players, data.monthlyPayments);
@@ -143,11 +144,11 @@ function PlayerDirectoryTable({ players, data, month, isAdmin, onEdit }: { playe
       <table className="w-full min-w-[520px] text-sm">
         <thead className="border-b border-(--border) bg-white/[0.04] text-[10px] font-black uppercase tracking-wide text-(--muted)">
           <tr>
-            {columns.map((column) => {
+            {columns.filter(column => canViewFinances || !["plan", "status", "debt"].includes(column.key)).map((column) => {
               const active = sort.key === column.key;
               return <th key={column.key} aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"} className={`px-3 py-2 text-center ${column.className ?? ""}`}><button type="button" onClick={() => toggleSort(column.key)} className="inline-flex items-center gap-1 hover:text-white">{column.label}<span aria-hidden="true" className={active ? "text-white" : "text-(--muted)/60"}>{active ? (sort.direction === "asc" ? "↑" : "↓") : "↕"}</span></button></th>;
             })}
-            <th className="px-3 py-2 text-center">Historial</th>
+            {canViewFinances ? <th className="px-3 py-2 text-center">Historial</th> : null}
             {isAdmin ? <th className="px-3 py-2 text-center">Acciones</th> : null}
           </tr>
         </thead>
@@ -157,13 +158,13 @@ function PlayerDirectoryTable({ players, data, month, isAdmin, onEdit }: { playe
             return <tr key={player.id} className="border-b border-(--border) last:border-0 hover:bg-white/[0.04]">
               <td className="px-3 py-2 text-center"><span aria-label={player.isGoalkeeper ? "Arquero" : "Jugador de campo"} title={player.isGoalkeeper ? "Arquero" : "Jugador de campo"} className={`inline-flex h-9 w-9 items-center justify-center rounded-full text-xl ring-2 ${player.isGoalkeeper ? "bg-amber-400 text-(--bg-deep) ring-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.65)]" : "bg-emerald-950 ring-(--green)/70 shadow-[0_0_12px_rgba(18,214,154,0.35)]"}`}>{player.isGoalkeeper ? "🧤" : "⚽"}</span></td>
               <td className="px-3 py-3 font-bold text-white"><Link href={`/players/${player.id}`} className="hover:underline">{player.name}</Link></td>
-              <td className="px-3 py-3 text-center text-xs font-bold text-(--muted)">{isMonthly ? "Oficial" : "Galleta"}</td>
+              {canViewFinances ? <td className="px-3 py-3 text-center text-xs font-bold text-(--muted)">{isMonthly ? "Oficial" : "Galleta"}</td> : null}
               <td className="px-3 py-3 text-(--muted)">{player.nickname || "Sin pseudónimo"}</td>
               <td className="px-3 py-3 text-center font-bold text-white">{played}</td>
               <td className="px-3 py-3 text-center font-black text-(--gold)">{points}</td>
-              <td className="px-3 py-3 text-center">{isMonthly ? <PaymentBadge status={payment?.paymentStatus ?? "unpaid"} /> : <span className="text-xs font-bold text-(--muted)">Por partido</span>}</td>
+              {canViewFinances ? <><td className="px-3 py-3 text-center">{isMonthly ? <PaymentBadge status={payment?.paymentStatus ?? "unpaid"} /> : <span className="text-xs font-bold text-(--muted)">Por partido</span>}</td>
               <td className={`px-3 py-3 text-center font-bold ${debt > 0 ? "text-(--red)" : "text-(--green)"}`}>{formatCurrency(debt)}</td>
-              <td className="px-3 py-3">{isMonthly ? <PaymentHistory payments={history} /> : <span className="text-xs text-(--muted)">—</span>}</td>
+              <td className="px-3 py-3">{isMonthly ? <PaymentHistory payments={history} /> : <span className="text-xs text-(--muted)">—</span>}</td></> : null}
               {isAdmin ? <td className="px-3 py-2"><div className="flex justify-center gap-1">{whatsapp ? <a href={whatsapp} target="_blank" rel="noreferrer" className="rounded-md p-1.5 text-(--green) hover:bg-(--green)/15" aria-label={`WhatsApp ${player.name}`} title="WhatsApp"><MessageCircle size={16} /></a> : null}<button type="button" onClick={() => onEdit(player)} className="rounded-md p-1.5 text-(--muted) hover:bg-white/[0.14]" aria-label={`Editar ${player.name}`} title="Editar"><Pencil size={16} /></button></div></td> : null}
             </tr>;
           })}
@@ -640,9 +641,9 @@ export function PlayerDetailPage({
           <div className="min-w-0">
             <h1 className="truncate text-xl font-black uppercase leading-tight tracking-tight text-white sm:text-2xl">{player.name}</h1>
             <p className="flex items-center gap-2 text-xs font-bold text-(--muted)">
-              <span className={`rounded border px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide ${isPlayerMonthlyForMonth(player.id, currentMonthKey(), data.players, data.monthlyPayments) ? "border-(--gold)/45 text-(--gold)" : "border-(--border) text-(--muted)"}`}>
+              {data.clubFinance.id ? <span className={`rounded border px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide ${isPlayerMonthlyForMonth(player.id, currentMonthKey(), data.players, data.monthlyPayments) ? "border-(--gold)/45 text-(--gold)" : "border-(--border) text-(--muted)"}`}>
                 {isPlayerMonthlyForMonth(player.id, currentMonthKey(), data.players, data.monthlyPayments) ? "Oficial" : "Galleta"}
-              </span>
+              </span> : null}
               <span className="truncate">{player.nickname || "Sin pseudonimo"}</span>
             </p>
           </div>
@@ -650,7 +651,7 @@ export function PlayerDetailPage({
         {isAdmin ? <Link href={editHref} className={`${linkButtonClass} h-9 px-2.5`} aria-label="Editar jugador"><Pencil size={16} /><span className="hidden sm:inline">Editar</span></Link> : null}
       </header>
       {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
-      <PlayerPaymentBehavior stats={stats} summaries={monthSummaries} />
+      {data.clubFinance.id ? <PlayerPaymentBehavior stats={stats} summaries={monthSummaries} /> : null}
       <section className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-(--gold)/25 bg-white/[0.03] px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-(--gold)/45 bg-(--gold)/15 text-base font-black text-(--gold)">
@@ -688,7 +689,7 @@ export function PlayerDetailPage({
           )}
         </Card>
       ) : null}
-      <Card className="mt-4 space-y-3">
+      {data.clubFinance.id ? <Card className="mt-4 space-y-3">
         <div>
           <p className="text-xs font-black uppercase tracking-wide text-(--muted)">Trayectoria</p>
           <h2 className="mt-1 text-xl font-black text-white">Historial de pagos y partidos</h2>
@@ -702,7 +703,7 @@ export function PlayerDetailPage({
           onToggleMatchPaid={toggleMatchPaid}
           onCancelGalleta={cancelMonthGalletas}
         />
-      </Card>
+      </Card> : <Card className="mt-4 space-y-3"><h2 className="text-xl font-black text-white">Historial de partidos</h2><ul>{history.filter(item => item.row).map(item => <li key={item.match.id}><Link href={`/matches/${item.match.id}`}>{item.match.date} · {item.match.location}</Link></li>)}</ul></Card>}
     </>
   );
 }
@@ -779,10 +780,10 @@ export function PlayerEditPage({
           )}
         </Card>
       ) : null}
-      <Card className="mt-4 space-y-3">
+      {canManageLogins && data.clubFinance.id ? <Card className="mt-4 space-y-3">
         <h2 className="text-lg font-black text-amber-500">Fusionar jugador</h2>
         <PlayerMergeForm player={player} players={data.players} onMerged={(targetId) => { router.replace(`/players/${targetId}`); router.refresh(); }} />
-      </Card>
+      </Card> : null}
     </>
   );
 }

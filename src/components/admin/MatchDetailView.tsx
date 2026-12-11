@@ -162,7 +162,7 @@ function UnifiedRosterRow({
   player?: Player;
   row?: MatchPlayer;
   standing?: PlayerStanding;
-  isMonthly: boolean;
+  isMonthly: boolean | undefined;
   isArq: boolean;
   team?: Team;
   teamsAssigned: boolean;
@@ -198,7 +198,7 @@ function UnifiedRosterRow({
               🧤 ARQ
             </span>
           ) : null}
-          {isMonthly ? (
+          {isMonthly === undefined ? null : isMonthly ? (
             <span className="inline-flex items-center rounded bg-(--cyan)/15 px-1 py-0.5 text-[8px] font-black text-(--cyan) uppercase tracking-wider">
               Mensual
             </span>
@@ -222,13 +222,13 @@ function UnifiedRosterRow({
       <td className={`px-3 py-2.5 text-center font-bold ${isOut ? "text-(--muted)" : "text-white"}`}>
         {standing?.played ?? "—"}
       </td>
-      <td className={`hidden md:table-cell px-3 py-2.5 text-center font-bold ${isOut ? "text-(--muted)" : "text-(--green)"}`}>
+      <td className={`px-3 py-2.5 text-center font-bold ${isOut ? "text-(--muted)" : "text-(--green)"}`}>
         {standing?.wins ?? "—"}
       </td>
-      <td className="hidden md:table-cell px-3 py-2.5 text-center font-bold text-(--muted)">
+      <td className="px-3 py-2.5 text-center font-bold text-(--muted)">
         {standing?.draws ?? "—"}
       </td>
-      <td className={`hidden md:table-cell px-3 py-2.5 text-center font-bold ${isOut ? "text-(--muted)" : "text-(--red)"}`}>
+      <td className={`px-3 py-2.5 text-center font-bold ${isOut ? "text-(--muted)" : "text-(--red)"}`}>
         {standing?.losses ?? "—"}
       </td>
       {teamsAssigned ? (
@@ -304,6 +304,7 @@ function UnifiedMatchRoster({
   standings,
   match,
   monthlyPayments,
+  canViewFinances,
   isAdmin,
   onOpenDetails,
   onRemove,
@@ -318,6 +319,7 @@ function UnifiedMatchRoster({
   standings: Map<string, PlayerStanding>;
   match: Match;
   monthlyPayments: MonthlyPayment[];
+  canViewFinances: boolean;
   isAdmin: boolean;
   onOpenDetails?: (rowId?: string, player?: Player) => void;
   onRemove?: (rowId: string) => void;
@@ -335,6 +337,7 @@ function UnifiedMatchRoster({
   }
   const [search, setSearch] = useState("");
   const [showAllUnanswered, setShowAllUnanswered] = useState(false);
+  const [unansweredExpanded, setUnansweredExpanded] = useState(false);
   const [sort, setSort] = useState<{ key: MatchPlayerSortKey; direction: "asc" | "desc" }>({ key: "order", direction: "asc" });
 
   const squadTarget = squadTargetFor(match);
@@ -469,13 +472,13 @@ function UnifiedMatchRoster({
 
   const visibleUnanswered = useMemo(() => {
     const hasQuery = Boolean(search.trim());
-    if (tab === "unanswered" || showAllUnanswered || hasQuery) {
+    if (!canViewFinances || tab === "unanswered" || showAllUnanswered || hasQuery) {
       return sortedUnanswered;
     }
     return sortedUnanswered.filter((item) => item.isMonthly || item.totalPlayed > 0);
-  }, [sortedUnanswered, tab, showAllUnanswered, search]);
+  }, [sortedUnanswered, tab, showAllUnanswered, search, canViewFinances]);
 
-  const occasionalCount = sortedUnanswered.filter((item) => !item.isMonthly && item.totalPlayed === 0).length;
+  const occasionalCount = canViewFinances ? sortedUnanswered.filter((item) => !item.isMonthly && item.totalPlayed === 0).length : 0;
 
   const sortedOut = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -600,6 +603,7 @@ function UnifiedMatchRoster({
                 <button
                   key={t.key}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setTab(t.key)}
                   className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
                     active ? "bg-white/[0.14] text-white shadow-sm" : "text-(--muted) hover:text-white hover:bg-white/[0.05]"
@@ -621,6 +625,7 @@ function UnifiedMatchRoster({
             <input
               type="text"
               value={search}
+              aria-label="Buscar jugador en el plantel"
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar jugador..."
               className="w-full rounded-md border border-(--border) bg-black/20 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder-(--muted) focus:border-(--green) focus:outline-none"
@@ -636,7 +641,8 @@ function UnifiedMatchRoster({
       </div>
 
       {/* Tabla Unificada */}
-      <div className="overflow-x-auto rounded-lg border border-(--border)">
+      <p id="roster-scroll-hint" className="text-sm text-(--muted) md:hidden">Desliza horizontalmente para ver todas las columnas y acciones.</p>
+      <div className="overflow-x-auto rounded-lg border border-(--border)" role="region" aria-label="Tabla del plantel" aria-describedby="roster-scroll-hint" tabIndex={0}>
         <table className="w-full min-w-[720px] text-sm">
           <thead className="border-b border-(--border) bg-white/[0.04] text-[10px] font-black uppercase tracking-wide text-(--muted)">
             <tr>
@@ -646,7 +652,7 @@ function UnifiedMatchRoster({
                   <th
                     key={column.key}
                     aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
-                    className={`px-3 py-2 ${column.className ?? ""} ${column.hideOnMobile ? "hidden md:table-cell" : ""}`}
+                    className={`px-3 py-2 ${column.className ?? ""}`}
                   >
                     <button type="button" onClick={() => toggleSort(column.key)} className="inline-flex items-center gap-1 hover:text-white">
                       {column.label}
@@ -714,7 +720,7 @@ function UnifiedMatchRoster({
                         player={player}
                         row={row}
                         standing={standing}
-                        isMonthly={isMonthly}
+                        isMonthly={canViewFinances ? isMonthly : undefined}
                         isArq={isArq}
                         team={row.team}
                         teamsAssigned={teamsAssigned}
@@ -771,7 +777,7 @@ function UnifiedMatchRoster({
                         player={player}
                         row={row}
                         standing={standing}
-                        isMonthly={isMonthly}
+                        isMonthly={canViewFinances ? isMonthly : undefined}
                         isArq={isArq}
                         team={row.team}
                         teamsAssigned={teamsAssigned}
@@ -827,7 +833,7 @@ function UnifiedMatchRoster({
                         player={player}
                         row={row}
                         standing={standing}
-                        isMonthly={isMonthly}
+                        isMonthly={canViewFinances ? isMonthly : undefined}
                         isArq={isArq}
                         team={row.team}
                         teamsAssigned={teamsAssigned}
@@ -853,14 +859,14 @@ function UnifiedMatchRoster({
                     <td colSpan={totalCols} className="px-3 py-1.5">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide text-amber-400">
-                          <span>4) Sin respuesta ({sortedUnanswered.length})</span>
+                          {search.trim() ? <span>4) Sin respuesta ({sortedUnanswered.length}) · resultados de búsqueda</span> : <button type="button" aria-expanded={unansweredExpanded} onClick={() => setUnansweredExpanded(!unansweredExpanded)} className="rounded py-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-(--green)">4) Sin respuesta ({sortedUnanswered.length}) · {unansweredExpanded ? "Ocultar" : "Mostrar"}</button>}
                           <span className="text-[11px] font-semibold text-(--muted)">· habituales priorizados por frecuencia de asistencia</span>
                         </div>
                       </div>
                     </td>
                   </tr>
                 ) : null}
-                {visibleUnanswered.length === 0 ? (
+                {(tab === "unanswered" || unansweredExpanded || Boolean(search.trim())) && (visibleUnanswered.length === 0 ? (
                   <tr className="border-b border-(--border)">
                     <td colSpan={totalCols} className="py-4 text-center text-xs text-(--muted)">
                       No hay jugadores pendientes {search ? "que coincidan con la busqueda" : ""}.
@@ -882,7 +888,7 @@ function UnifiedMatchRoster({
                         player={item.player}
                         row={existingRow}
                         standing={standing}
-                        isMonthly={item.isMonthly}
+                        isMonthly={canViewFinances ? item.isMonthly : undefined}
                         isArq={isArq}
                         team={existingRow?.team}
                         teamsAssigned={teamsAssigned}
@@ -900,8 +906,8 @@ function UnifiedMatchRoster({
                       />
                     );
                   })
-                )}
-                {tab === "all" && !showAllUnanswered && occasionalCount > 0 && !search.trim() ? (
+                ))}
+                {tab === "all" && unansweredExpanded && !showAllUnanswered && occasionalCount > 0 && !search.trim() ? (
                   <tr className="border-b border-(--border) bg-white/[0.02]">
                     <td colSpan={totalCols} className="py-2.5 text-center">
                       <button
@@ -913,7 +919,7 @@ function UnifiedMatchRoster({
                       </button>
                     </td>
                   </tr>
-                ) : tab === "all" && showAllUnanswered && occasionalCount > 0 && !search.trim() ? (
+                ) : tab === "all" && unansweredExpanded && showAllUnanswered && occasionalCount > 0 && !search.trim() ? (
                   <tr className="border-b border-(--border) bg-white/[0.02]">
                     <td colSpan={totalCols} className="py-2.5 text-center">
                       <button
@@ -2373,7 +2379,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
         </div>
       ) : null}
 
-      {isAdmin ? <MatchPaymentsSection rows={rows} match={currentMatch} /> : null}
+      {data.clubFinance.id ? <MatchPaymentsSection rows={rows} match={currentMatch} /> : null}
 
       <Card className="mt-4 space-y-3">
         <div ref={closeReturnFocusRef} tabIndex={-1} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -2427,6 +2433,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
           standings={standings}
           match={currentMatch}
           monthlyPayments={data.monthlyPayments}
+          canViewFinances={Boolean(data.clubFinance.id)}
           isAdmin={isAdmin}
           {...(isAdmin ? {
             onOpenDetails: openDetails,

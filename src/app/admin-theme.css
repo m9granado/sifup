@@ -8,7 +8,7 @@
   --border: rgba(255, 255, 255, 0.12);
   --text: #ffffff;
   --muted: rgba(255, 255, 255, 0.62);
-  --muted-2: rgba(255, 255, 255, 0.42);
+  --muted-2: rgba(255, 255, 255, 0.68);
   --green: #10b981;
   --green-dark: #047857;
   --lime: #a3e635;
@@ -33,7 +33,6 @@
   color: var(--text);
 }
 
-.menu-toggle,
 .mobile-header,
 .menu-scrim,
 .sidebar-close {
@@ -109,7 +108,7 @@
 
 .main-nav a:hover,
 .main-nav a.active {
-  background: linear-gradient(90deg, rgba(16, 185, 129, 0.86), rgba(16, 185, 129, 0.13));
+  background: linear-gradient(90deg, rgba(4, 90, 65, 0.96), rgba(4, 90, 65, 0.45));
   color: white;
   transform: translateX(2px);
 }
@@ -384,7 +383,7 @@
   padding: 18px 18px 0;
 }
 
-.panel h2,
+.panel-heading h2,
 .ranking-head h2 {
   margin: 0;
   font-size: 22px;
@@ -392,7 +391,7 @@
   line-height: 1;
 }
 
-.panel p,
+.panel-heading p,
 .ranking-head p {
   margin: 7px 0 0;
   color: var(--muted);
@@ -759,16 +758,19 @@
     width: min(316px, 86vw);
     height: 100vh;
     padding: 18px;
+    visibility: hidden;
     transform: translateX(-105%);
     transition: transform 210ms ease;
     box-shadow: 28px 0 80px rgba(0, 0, 0, 0.45);
   }
 
-  .menu-toggle:checked ~ .shell .sidebar {
+  .menu-open .sidebar {
+    visibility: visible;
     transform: translateX(0);
   }
 
-  .menu-toggle:checked ~ .shell .menu-scrim {
+  .menu-open .menu-scrim {
+    display: block;
     opacity: 1;
     pointer-events: auto;
   }
@@ -781,6 +783,7 @@
     padding: 7px 11px;
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 9px;
+    background: transparent;
     color: var(--lime);
     font-size: 12px;
     font-weight: 1000;
@@ -924,7 +927,7 @@
     font-size: 21px;
   }
 
-  .panel h2,
+  .panel-heading h2,
   .ranking-head h2 {
     font-size: 20px;
   }
@@ -945,3 +948,9 @@
   background: #475569 !important;
   color: #ffffff !important;
 }
+
+:where(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.modal-dialog { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: var(--text); }
+.modal-dialog[open] { display: flex; align-items: end; justify-content: center; }
+.modal-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+@media (min-width: 640px) { .modal-dialog[open] { align-items: center; } }
