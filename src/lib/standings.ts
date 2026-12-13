@@ -2,7 +2,23 @@ import { DRAW_POINTS, LOSS_POINTS, STANDINGS_WINDOW, WIN_POINTS } from "./sifup-
 import { matchRowBelongsToPlayer, playerForMatchRow, whatsappOrderFor } from "./store";
 import type { Match, MatchPlayer, MatchResult, MatchTeam, Player, SifupData, Team } from "./types";
 
-export const GOALKEEPER_BALANCE_BONUS = 100;
+import { positions } from "./types";
+
+export function positionFor(player?: Player) {
+  return player?.positionProfile?.position ?? (player?.isGoalkeeper ? "Arquero" : "Todas");
+}
+
+export function handicapFor(player?: Player) {
+  return player?.positionProfile?.levels[positionFor(player)] ?? player?.skillLevel ?? 3;
+}
+
+export function comparePositions(a?: Player, b?: Player) {
+  return positions.indexOf(positionFor(a)) - positions.indexOf(positionFor(b)) || handicapFor(b) - handicapFor(a);
+}
+
+export function teamHandicap(rows: MatchPlayer[], players: Player[]) {
+  return rows.reduce((sum, row) => sum + handicapFor(playerForMatchRow(row, players)), 0);
+}
 
 export type PlayerStanding = PlayerRecord & {
   id: string;
@@ -20,7 +36,9 @@ export type RankedTeamRow<T extends TeamAssignableRow> = {
   row: T;
   index: number;
   standing?: Pick<PlayerStanding, "rank" | "points" | "played" | "wins" | "draws" | "losses">;
-  balancingPoints: number;
+  position: ReturnType<typeof positionFor>;
+  handicap: number;
+  duel: number;
   suggestedTeam: Team;
 };
 
@@ -195,44 +213,75 @@ export function standingForMatchRow<S>(row: Pick<MatchPlayer, "playerId" | "name
   return standings.get(player?.id ?? "") ?? standings.get(row.name.toLowerCase());
 }
 
-export function suggestedTeamForRank(pairIndex: number, positionInPair: number): Team {
-  if (positionInPair > 1) return "none";
-  const invertedPair = pairIndex % 2 === 1;
-  if (!invertedPair) return positionInPair === 0 ? "A" : "B";
-  return positionInPair === 0 ? "B" : "A";
-}
-
 function teamRowOrder(row: Pick<MatchPlayer, "whatsappOrder"> & Partial<Pick<MatchPlayer, "id">>, index: number) {
   if (row.whatsappOrder || row.id) return whatsappOrderFor(row as MatchPlayer);
   return index + 1;
 }
 
-export function buildRankedTeamRows<T extends TeamAssignableRow>(
+function rankByPosition<T extends TeamAssignableRow, S extends NonNullable<RankedTeamRow<T>["standing"]>>(
   rows: T[],
   players: Player[],
-  standings: Map<string, Pick<PlayerStanding, "rank" | "points" | "played" | "wins" | "draws" | "losses">>,
-): RankedTeamRow<T>[] {
+  standings: Map<string, S>,
+  size: 2 | 3,
+) {
   const mapped = rows
     .map((row, index) => {
       const standing = standingForMatchRow(row, players, standings);
-      const isGoalkeeper = playerForMatchRow(row, players)?.isGoalkeeper === true;
-      // Bonus is local to balancing: never alter the persisted/global ranking.
-      return { row, index, standing, balancingPoints: (standing?.points ?? 0) + (isGoalkeeper ? GOALKEEPER_BALANCE_BONUS : 0) };
+      const player = playerForMatchRow(row, players);
+      return { row, index, standing, position: positionFor(player), handicap: handicapFor(player) };
     })
-    .filter((item) => item.row.attendanceStatus === "confirmed");
+    .filter((item) => item.row.attendanceStatus === "confirmed")
+    .sort((a, b) => b.handicap - a.handicap
+      || (b.standing?.points ?? 0) - (a.standing?.points ?? 0)
+      || (a.standing?.rank ?? Infinity) - (b.standing?.rank ?? Infinity)
+      || teamRowOrder(a.row, a.index) - teamRowOrder(b.row, b.index)
+      || a.row.name.localeCompare(b.row.name));
 
-  return mapped
-    .sort((a, b) => {
-      if (a.balancingPoints !== b.balancingPoints) return b.balancingPoints - a.balancingPoints;
-      const rankA = a.standing?.rank ?? Number.MAX_SAFE_INTEGER;
-      const rankB = b.standing?.rank ?? Number.MAX_SAFE_INTEGER;
-      if (rankA !== rankB) return rankA - rankB;
-      return teamRowOrder(a.row, a.index) - teamRowOrder(b.row, b.index) || a.row.name.localeCompare(b.row.name);
-    })
-    .map((item, index): RankedTeamRow<T> => ({
-      ...item,
-      suggestedTeam: suggestedTeamForRank(Math.floor(index / 2), index % 2),
-    }));
+  // Complete short groups with a versatile player before crossing two different lines.
+  const flexible = mapped.filter(item => item.position === "Todas");
+  const paired: typeof mapped = [];
+  const singles: typeof mapped = [];
+  for (const position of positions) {
+    if (position === "Todas") continue;
+    const group = mapped.filter(item => item.position === position);
+    while (group.length % size && flexible.length) {
+      const last = group[group.length - 1];
+      const closest = flexible.reduce((a, b) =>
+        Math.abs(a.handicap - last.handicap) <= Math.abs(b.handicap - last.handicap) ? a : b);
+      group.push(...flexible.splice(flexible.indexOf(closest), 1));
+    }
+    if (group.length % size) singles.push(...group.splice(-(group.length % size)));
+    paired.push(...group);
+  }
+  // Assign a short goalkeeper group last for equal team sizes, but display it first.
+  const keeperGroup = singles[0]?.position === "Arquero";
+  if (keeperGroup && singles.length >= size) paired.unshift(...singles.splice(0, size));
+  const shortKeeperGroup = singles[0]?.position === "Arquero" && singles.length < size;
+
+  const totals = size === 2 ? [0, 0] : [0, 0, 0];
+  let order: number[] = [];
+  const ranked = [...paired, ...singles, ...flexible].map((item, index) => {
+    if (index % size === 0) {
+      order = totals.map((_, i) => i);
+      if (Math.floor(index / size) % 2) order.reverse();
+      order.sort((a, b) => totals[a] - totals[b]);
+    }
+    const teamIndex = order[index % size];
+    totals[teamIndex] += item.handicap;
+    return { ...item, teamIndex, duel: Math.floor(index / size) };
+  });
+  if (shortKeeperGroup) ranked.unshift(...ranked.splice(paired.length));
+  return ranked;
+}
+
+export function buildRankedTeamRows<T extends TeamAssignableRow>(
+  rows: T[],
+  players: Player[],
+  standings: Map<string, NonNullable<RankedTeamRow<T>["standing"]>>,
+): RankedTeamRow<T>[] {
+  return rankByPosition(rows, players, standings, 2).map(({ teamIndex, ...item }) => ({
+    ...item, suggestedTeam: teamIndex === 0 ? "A" : "B",
+  }));
 }
 
 export function applyBalancedTeams<T extends TeamAssignableRow>(
@@ -276,64 +325,19 @@ export type RankedRoyalTeamRow<T extends RoyalAssignableRow> = {
   row: T;
   index: number;
   standing?: PlayerStanding;
+  position: ReturnType<typeof positionFor>;
+  handicap: number;
   suggestedTeamIndex: 0 | 1 | 2;
 };
-
-function suggestedRoyalTeamIndex(groupIndex: number, positionInGroup: number): 0 | 1 | 2 {
-  const order = groupIndex % 2 === 1 ? [2, 1, 0] : [0, 1, 2];
-  return order[positionInGroup] as 0 | 1 | 2;
-}
 
 export function buildRankedRoyalTeamRows<T extends RoyalAssignableRow>(
   rows: T[],
   players: Player[],
   standings: Map<string, PlayerStanding>,
 ): RankedRoyalTeamRow<T>[] {
-  const isGoalkeeper = (r: T) => playerForMatchRow(r, players)?.isGoalkeeper === true;
-
-  const mapped = rows
-    .map((row, index) => ({
-      row,
-      index,
-      standing: standingForMatchRow(row, players, standings),
-    }))
-    .filter((item) => item.row.attendanceStatus === "confirmed");
-
-  const goalkeepers = mapped.filter((item) => isGoalkeeper(item.row));
-  const fieldPlayers = mapped.filter((item) => !isGoalkeeper(item.row));
-
-  const sortByRank = (a: (typeof mapped)[0], b: (typeof mapped)[0]) => {
-    const rankA = a.standing?.rank ?? Number.MAX_SAFE_INTEGER;
-    const rankB = b.standing?.rank ?? Number.MAX_SAFE_INTEGER;
-    if (rankA !== rankB) return rankA - rankB;
-    const pointsA = a.standing?.points ?? -1;
-    const pointsB = b.standing?.points ?? -1;
-    if (pointsA !== pointsB) return pointsB - pointsA;
-    return teamRowOrder(a.row, a.index) - teamRowOrder(b.row, b.index) || a.row.name.localeCompare(b.row.name);
-  };
-
-  goalkeepers.sort(sortByRank);
-  fieldPlayers.sort(sortByRank);
-
-  const rankedFieldPlayers = fieldPlayers.map((item, index): RankedRoyalTeamRow<T> => ({
-    ...item,
-    suggestedTeamIndex: suggestedRoyalTeamIndex(Math.floor(index / 3), index % 3),
+  return rankByPosition(rows, players, standings, 3).map(({ teamIndex, ...item }) => ({
+    ...item, suggestedTeamIndex: teamIndex as 0 | 1 | 2,
   }));
-
-  const pointsByTeam: [number, number, number] = [0, 1, 2].map((teamIndex) =>
-    rankedFieldPlayers
-      .filter((item) => item.suggestedTeamIndex === teamIndex)
-      .reduce((sum, item) => sum + (item.standing?.points ?? 0), 0),
-  ) as [number, number, number];
-
-  const rankedGoalkeepers = goalkeepers.map((item): RankedRoyalTeamRow<T> => {
-    const order = ([0, 1, 2] as const).slice().sort((a, b) => pointsByTeam[a] - pointsByTeam[b]);
-    const suggestedTeamIndex = order[0];
-    pointsByTeam[suggestedTeamIndex] += item.standing?.points ?? 0;
-    return { ...item, suggestedTeamIndex };
-  });
-
-  return [...rankedGoalkeepers, ...rankedFieldPlayers];
 }
 
 export function applyBalancedRoyalTeams<T extends RoyalAssignableRow>(

@@ -1,5 +1,6 @@
 import type { Match, MatchPlayer, MatchResult, MatchTeam, MonthlyPayment, Player } from "./types";
-import { formatCurrency, isMonthlyMatchRow, sortByWhatsappOrder, sortRowsMonthlyFirst, whatsappOrderFor } from "./store";
+import { comparePositions } from "./standings";
+import { playerForMatchRow, formatCurrency, isMonthlyMatchRow, sortByWhatsappOrder, sortRowsMonthlyFirst, whatsappOrderFor } from "./store";
 import { PUBLIC_BASE_URL, squadTargetFor } from "./sifup-constants";
 
 const monthNames = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
@@ -85,16 +86,17 @@ export function pendingPaymentsMessage(match: Match, players: MatchPlayer[]) {
 
 export function teamsMessage(match: Match, players: MatchPlayer[], knownPlayers: Player[], monthlyPayments: MonthlyPayment[]) {
   const confirmed = players.filter((player) => player.attendanceStatus === "confirmed");
-  const teamA = sortByWhatsappOrder(confirmed.filter((player) => player.team === "A"));
-  const teamB = sortByWhatsappOrder(confirmed.filter((player) => player.team === "B"));
+  const byPosition = (a: MatchPlayer, b: MatchPlayer) => comparePositions(playerForMatchRow(a, knownPlayers), playerForMatchRow(b, knownPlayers));
+  const teamA = sortByWhatsappOrder(confirmed.filter((player) => player.team === "A")).sort(byPosition);
+  const teamB = sortByWhatsappOrder(confirmed.filter((player) => player.team === "B")).sort(byPosition);
   const playerLabel = (player: MatchPlayer) => `${typeof match.totalCost === "number" && !isMonthlyMatchRow(player, knownPlayers, match.monthKey, monthlyPayments) ? "🍪 " : ""}#${whatsappOrderFor(player)} ${player.name}`;
   return `SIFUP - Equipos ${match.date}\n\nEquipo Rojo:\n${teamA.map((player) => `- ${playerLabel(player)}`).join("\n") || "- Por asignar"}\n\nEquipo Amarillo:\n${teamB.map((player) => `- ${playerLabel(player)}`).join("\n") || "- Por asignar"}`;
 }
 
-export function royalTeamsMessage(match: Match, teams: MatchTeam[], players: MatchPlayer[]) {
+export function royalTeamsMessage(match: Match, teams: MatchTeam[], players: MatchPlayer[], knownPlayers: Player[]) {
   const sortedTeams = [...teams].sort((a, b) => a.seq - b.seq);
   const blocks = sortedTeams.map((team) => {
-    const teamPlayers = sortByWhatsappOrder(players.filter((player) => player.teamId === team.id));
+    const teamPlayers = sortByWhatsappOrder(players.filter((player) => player.teamId === team.id)).sort((a, b) => comparePositions(playerForMatchRow(a, knownPlayers), playerForMatchRow(b, knownPlayers)));
     return `${team.name}:\n${teamPlayers.map((player) => `- #${whatsappOrderFor(player)} ${player.name}`).join("\n") || "- Por asignar"}`;
   });
   return `SIFUP - Rey de la Cancha ${match.date}\n\n${blocks.join("\n\n")}`;

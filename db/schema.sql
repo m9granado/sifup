@@ -153,6 +153,7 @@ create table if not exists club_expenses (
 
 -- Additive upgrades for databases initialized before the columns above existed.
 alter table players add column if not exists is_goalkeeper boolean not null default false;
+alter table players add column if not exists position_profile jsonb;
 alter table app_users add column if not exists player_id text references players(id) on delete set null;
 -- Keep historical matches classic. The new defaults apply only to future inserts.
 alter table matches add column if not exists match_format text not null default 'clasico';

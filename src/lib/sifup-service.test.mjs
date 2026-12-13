@@ -528,11 +528,11 @@ for (const keepers of [[], [13], [12, 13]]) {
     assert.ok(!result.messages.teams.includes('Fixture banca'));
     assert.ok(!result.messages.teams.includes('Fixture out'));
     if (keepers.length === 1) t.diagnostic(JSON.stringify({ syntheticOnly: true,
-      goalkeeper: { name: 'Fixture 14', base: scores[13], effective: scores[13] + 100 },
+      goalkeeper: { name: 'Fixture 14', points: scores[13] },
       A: result.teams.A.map(row => row.name), B: result.teams.B.map(row => row.name) }));
     assert.deepEqual(assigned.map(row => row.id).sort(), Array.from({ length: 14 }, (_, i) => `target-${i}`).sort());
-    const ranked = scores.map((points, index) => ({ index, points: points + (keepers.includes(index) ? 100 : 0) }))
-      .sort((a, b) => b.points - a.points);
+    const ranked = scores.map((points, index) => ({ index, points }))
+      .sort((a, b) => Number(keepers.includes(b.index)) - Number(keepers.includes(a.index)) || b.points - a.points);
     const assignments = new Map(assigned.map(row => [row.id, row.team]));
     ranked.forEach(({ index }, position) => {
       const expected = ['A', 'B', 'B', 'A'][position % 4];

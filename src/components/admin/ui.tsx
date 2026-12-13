@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useId, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Clipboard, MessageCircle, Save, Shield, X } from "lucide-react";
 import { mergePlayersAction, setMonthlyRosterAction } from "@/app/actions";
-import { buildRankedTeamRows, standingForMatchRow, type PlayerStanding, type TeamAssignableRow } from "@/lib/standings";
+import { positions, type Position } from "@/lib/types";
+import { comparePositions, handicapFor, teamHandicap, buildRankedTeamRows, positionFor, standingForMatchRow, type PlayerStanding, type TeamAssignableRow } from "@/lib/standings";
 import { formatCurrency, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, planRosterChange, playerForMatchRow, upsertMonthlyPayment, type RosterChangePlan } from "@/lib/store";
 import { MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_COLOR_LABEL, PAYMENT_STATUS_LABEL, TEAM_NAME } from "@/lib/sifup-constants";
 import type { MatchPlayer, MatchTeam, MatchTeamColor, PaymentStatus, Player, SifupData } from "@/lib/types";
@@ -277,7 +278,11 @@ export function NewMatchTeamSuggestion<T extends TeamAssignableRow>({ rows, play
   const teamB = rankedRows.filter((item) => item.suggestedTeam === "B");
   const pointsA = teamA.reduce((sum, item) => sum + (item.standing?.points ?? 0), 0);
   const pointsB = teamB.reduce((sum, item) => sum + (item.standing?.points ?? 0), 0);
-  const pairs = Array.from({ length: Math.ceil(rankedRows.length / 2) }, (_, index) => rankedRows.slice(index * 2, index * 2 + 2));
+  const pairs: (typeof rankedRows)[] = [];
+  for (const item of rankedRows) {
+    if (pairs.at(-1)?.[0].duel !== item.duel) pairs.push([]);
+    pairs[pairs.length - 1].push(item);
+  }
 
   if (rankedRows.length === 0) {
     return (
@@ -291,8 +296,8 @@ export function NewMatchTeamSuggestion<T extends TeamAssignableRow>({ rows, play
     <div className="space-y-3 rounded-md border border-(--border) bg-white/[0.04] p-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <p className="text-sm font-black uppercase tracking-wide text-white">Sugerencia automatica por ranking</p>
-          <p className="mt-1 text-xs text-(--muted)">Puntos del ranking +100 para arqueros, solo para este reparto. Rojo: 1, 4, 5, 8, 9, 12, 13. Amarillo: 2, 3, 6, 7, 10, 11, 14.</p>
+          <p className="text-sm font-black uppercase tracking-wide text-white">Duelos sugeridos</p>
+          <p className="mt-1 text-xs text-(--muted)">Primero los arqueros. Se enfrentan niveles similares por posición. Los jugadores de Todas completan parejas y el ranking desempata.</p>
         </div>
         <div className="grid grid-cols-2 gap-2 text-right text-xs font-black uppercase">
           <span className="rounded-md border border-(--red)/35 bg-(--red)/10 px-3 py-2 text-(--red)">Rojo {teamA.length} - {pointsA} pts</span>
@@ -305,8 +310,8 @@ export function NewMatchTeamSuggestion<T extends TeamAssignableRow>({ rows, play
             {pair.map((item, positionInPair) => {
               const isArq = playerForMatchRow(item.row, players)?.isGoalkeeper === true;
               return (
-                <div key={`${item.index}-${item.row.name}`} className={`rounded-md border px-3 py-2 ${item.suggestedTeam === "A" ? "border-(--red)/35 bg-(--red)/10" : "border-(--gold)/40 bg-(--gold)/10"}`}>
-                  <p className="text-xs font-black uppercase tracking-wide text-(--muted)">#{pairIndex * 2 + positionInPair + 1} - {TEAM_NAME[item.suggestedTeam]}</p>
+                <div key={`${item.index}-${item.row.name}`} className={`min-w-0 rounded-md border px-3 py-2 ${positionInPair ? "order-3" : "order-1"} ${item.suggestedTeam === "A" ? "border-(--red)/35 bg-(--red)/10" : "border-(--gold)/40 bg-(--gold)/10"}`}>
+                  <p className="text-xs font-black uppercase tracking-wide text-(--muted)">#{rankedRows.indexOf(item) + 1} - {TEAM_NAME[item.suggestedTeam]}</p>
                   <p className="truncate font-semibold text-white">
                     {item.row.name}
                     {isArq ? (
@@ -315,11 +320,12 @@ export function NewMatchTeamSuggestion<T extends TeamAssignableRow>({ rows, play
                       </span>
                     ) : null}
                   </p>
-                  <p className="text-xs font-semibold text-(--gold)">{item.standing?.points ?? 0}{isArq ? " + 100" : ""} pts para reparto</p>
+                  <p className="text-xs font-semibold text-(--gold)">{item.position} · H {item.handicap}/5 · {item.standing?.points ?? 0} pts</p>
                 </div>
               );
             })}
-            {pair.length === 2 ? <span className="hidden rounded-full bg-white/[0.1] px-2 py-1 text-center text-[10px] font-black text-(--muted) sm:block">VS</span> : null}
+            {pair.length === 1 ? <span className="order-2 text-xs text-(--muted)">Sin rival directo</span> : null}
+            {pair.length === 2 ? <span className="order-2 text-center text-[10px] font-black text-(--muted)">VS</span> : null}
           </div>
         ))}
       </div>
@@ -371,7 +377,7 @@ export function RoyalTeamRoster({
     <div className="grid gap-3 lg:grid-cols-3">
       {teams.map((team) => {
         const colorClasses = MATCH_TEAM_COLOR_CLASSES[team.color];
-        const teamRows = confirmedRows.filter((row) => row.teamId === team.id);
+        const teamRows = confirmedRows.filter((row) => row.teamId === team.id).sort((a, b) => comparePositions(playerForMatchRow(a, players), playerForMatchRow(b, players)));
         const points = royalTeamRankingTotal(rows, players, standings, team.id);
         return (
           <div key={team.id} className={`space-y-2 rounded-md border p-3 ${colorClasses.border} ${colorClasses.bg}`}>
@@ -395,15 +401,15 @@ export function RoyalTeamRoster({
             ) : (
               <p className={`text-sm font-black uppercase tracking-wide ${colorClasses.text}`}>{team.name}</p>
             )}
-            <p className={`text-xs font-black uppercase ${colorClasses.text}`}>{teamRows.length} jug · {points} pts</p>
+            <p className={`text-xs font-black uppercase ${colorClasses.text}`}>{teamRows.length} jug · {points} pts · H {teamHandicap(teamRows, players)}</p>
             <ul className="space-y-1">
               {teamRows.map((row) => {
-                const isArq = playerForMatchRow(row, players)?.isGoalkeeper === true;
+                const player = playerForMatchRow(row, players);
                 return (
                   <li key={row.id} className="flex items-center justify-between gap-2 rounded border border-white/10 bg-black/10 px-2 py-1">
                     <span className="truncate text-xs font-semibold text-white">
                       {row.name}
-                      {isArq ? <span className="ml-1 text-[8px] font-black text-amber-500 uppercase">ARQ</span> : null}
+                       · {positionFor(player)} · H {handicapFor(player)}/5
                     </span>
                     {isAdmin ? (
                       <select
@@ -428,20 +434,44 @@ export function RoyalTeamRoster({
 }
 
 
+export function PositionFields({ player, onChange }: { player: Player; onChange: (player: Player) => void }) {
+  const position = positionFor(player);
+  const levels = player.positionProfile?.levels ?? {};
+  const style = "mt-1 block h-10 w-full rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white";
+  return (
+    <fieldset className="grid grid-cols-2 gap-2 text-sm text-(--muted)">
+      <label>Posición habitual
+        <select className={style} value={position} onChange={event => {
+          const next = event.target.value as Position;
+          onChange({ ...player, isGoalkeeper: next === "Arquero", positionProfile: { position: next, levels } });
+        }}>
+          {positions.map(p => <option key={p}>{p}</option>)}
+        </select>
+      </label>
+      <label>Hándicap
+        <select className={style} value={levels[position] ?? ""} onChange={event => {
+          const next = { ...levels };
+          if (event.target.value) next[position] = Number(event.target.value) as Player["skillLevel"];
+          else delete next[position];
+          onChange({ ...player, positionProfile: { position, levels: next } });
+        }}>
+          <option value="">General ({player.skillLevel ?? 3})</option>
+          {[1, 2, 3, 4, 5].map(n => <option key={n}>{n}</option>)}
+        </select>
+      </label>
+      <p className="col-span-2 text-xs">1 es inicial y 5 es avanzado. Cada posición conserva su nivel. La posición elegida se aplica a todos los partidos.</p>
+    </fieldset>
+  );
+}
+
 export function PlayerEditorForm({ player, onSave, players = [], allowMerge = true }: { player: Player; onSave: (patch: Partial<Player>) => void; players?: Player[]; allowMerge?: boolean }) {
-  const [draft, setDraft] = useState(draftPlayerWithIsGoalkeeper(player));
+  const [draft, setDraft] = useState(player);
   const whatsapp = whatsappHref(draft.phone);
 
   const [mergeTargetId, setMergeTargetId] = useState("");
   const [isMerging, startMergeTransition] = useTransition();
   const [mergeError, setMergeError] = useState("");
 
-  function draftPlayerWithIsGoalkeeper(p: Player): Player {
-    return {
-      ...p,
-      isGoalkeeper: p.isGoalkeeper || false,
-    };
-  }
 
   const otherPlayers = useMemo(() => {
     return players
@@ -478,11 +508,8 @@ export function PlayerEditorForm({ player, onSave, players = [], allowMerge = tr
           <input type="checkbox" checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} />
           <span>Activo</span>
         </label>
-        <label className="flex items-center gap-2 text-sm font-medium text-(--muted)">
-          <input type="checkbox" checked={draft.isGoalkeeper} onChange={(event) => setDraft({ ...draft, isGoalkeeper: event.target.checked })} />
-          <span>Arquero</span>
-        </label>
       </div>
+      <PositionFields player={draft} onChange={setDraft} />
       <div className="flex flex-wrap gap-2 pt-2">
         <Button onClick={() => onSave(draft)}><Save size={16} />Guardar</Button>
         {whatsapp ? (

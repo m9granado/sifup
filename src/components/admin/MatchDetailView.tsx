@@ -5,16 +5,17 @@ import { useEffect, useId, useMemo, useRef, useState, useTransition } from "reac
 import { useRouter } from "next/navigation";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Cookie, MapPin, MessageCircle, Pencil, Plus, RotateCcw, Save, Search, Share, Shield, Trophy, UserMinus, UserPlus, Users, X } from "lucide-react";
 import { usePermission } from "./AuthMode";
-import { AdminOnlyNotice, Button, Card, CopyBlock, Input, Modal, PageTitle, PaymentBadge, RoyalTeamRoster, Stat, royalTeamRankingTotal, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
-import { clearMatchFinalStandingAction, closeMatchRosterAction, finishMatchGameAction, saveMatchAction, saveMatchDetailAction, savePlayerAction, setMatchFinalStandingAction, startMatchGameAction, updateMatchAction, updateMatchGameScoreAction } from "@/app/actions";
+import { AdminOnlyNotice, Button, Card, CopyBlock, Input, Modal, NewMatchTeamSuggestion, PositionFields, PageTitle, PaymentBadge, RoyalTeamRoster, Stat, royalTeamRankingTotal, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
+import { clearMatchFinalStandingAction, closeMatchRosterAction, finishMatchGameAction, saveMatchAction, saveMatchDetailAction, savePlayerAction, savePositionAction, setMatchFinalStandingAction, startMatchGameAction, updateMatchAction, updateMatchGameScoreAction } from "@/app/actions";
 import { matchStatusLabels } from "@/lib/matches-overview";
 import { waitlistCapacityLabel } from "@/lib/match-detail-ux";
 import { monthKey, weekLabel } from "@/lib/sifup-date";
 import { LOSS_POINTS, MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_DEFAULT_COLORS, PER_MATCH_AMOUNT, ROYAL_GAME_TIME_LIMIT_MIN, ROYAL_GOAL_DIFF_TO_WIN, TEAM_NAME, WIN_POINTS, squadTargetFor } from "@/lib/sifup-constants";
-import { applyBalancedRoyalTeams, buildStandingsMap, rankingMatches, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
+import { comparePositions, handicapFor, positionFor, applyBalancedRoyalTeams, buildStandingsMap, rankingMatches, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
 import { adjacentMatches, findPlayerByAlias, formatCurrency, isMonthlyMatchRow, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, newId, newPlayerId, playerForMatchRow, replaceMatchPlayers, rosterCloseProposal, rosterWaitlistRows, sortByWhatsappOrder, sortRowsMonthlyFirst, summarizeMatch, upsertMatch, upsertPlayer, upsertResult, whatsappOrderFor, type RosterCloseChoice, type RosterCloseProposal, type RosterCloseResult } from "@/lib/store";
 import { downloadTeamsChallengeImage, type FormResult } from "@/lib/teams-image";
 import { matchSummaryMessage, royalTeamsMessage, teamsMessage } from "@/lib/whatsapp";
+import { positions } from "@/lib/types";
 import type { AttendanceStatus, GameEndReason, Match, MatchGame, MatchPlayer, MatchResult, MatchStatus, MatchTeam, MonthlyPayment, Player, SifupData, Team } from "@/lib/types";
 
 function addPlayerAlias(player: Player, alias: string) {
@@ -205,6 +206,7 @@ function UnifiedRosterRow({
               🧤 ARQ
             </span>
           ) : null}
+          {player && !isArq ? <span className="text-xs text-(--muted)">{positionFor(player)}</span> : null}
           {isMonthly === undefined ? null : isMonthly ? (
             <span className="inline-flex items-center rounded bg-(--cyan)/15 px-1 py-0.5 text-[8px] font-black text-(--cyan) uppercase tracking-wider">
               Mensual
@@ -418,6 +420,8 @@ function UnifiedMatchRoster({
 
     if (sort.key === "order") {
       return [...list].sort((a, b) => {
+        const keeperOrder = Number(!!playerForMatchRow(b, players)?.isGoalkeeper) - Number(!!playerForMatchRow(a, players)?.isGoalkeeper);
+        if (keeperOrder) return keeperOrder;
         const monthlyA = isMonthlyMatchRow(a, players, match.monthKey, monthlyPayments) ? 0 : 1;
         const monthlyB = isMonthlyMatchRow(b, players, match.monthKey, monthlyPayments) ? 0 : 1;
         if (monthlyA !== monthlyB) return (sort.direction === "asc" ? 1 : -1) * (monthlyA - monthlyB);
@@ -966,9 +970,11 @@ function AddPlayerModal({
   const [query, setQuery] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [role, setRole] = useState("");
   const normalizedQuery = query.trim().toLocaleLowerCase("es-CL");
-  const filteredCandidates = candidates.filter((player) => (
-    !normalizedQuery || `${player.name} ${player.nickname}`.toLocaleLowerCase("es-CL").includes(normalizedQuery)
+  const filteredCandidates = [...candidates].sort(comparePositions).filter((player) => (
+    (!role || positionFor(player) === role || (role !== "Arquero" && positionFor(player) === "Todas")) &&
+    (!normalizedQuery || `${player.name} ${player.nickname}`.toLocaleLowerCase("es-CL").includes(normalizedQuery))
   ));
   return (
     <Modal title="Agregar jugador al partido" onClose={onClose}>
@@ -976,6 +982,10 @@ function AddPlayerModal({
         <div className="space-y-2">
           <p className="text-sm font-medium text-(--muted)">Jugadores existentes</p>
           <Input label="Buscar jugador" value={query} onChange={setQuery} />
+          <select aria-label="Filtrar por posición" value={role} onChange={event => setRole(event.target.value)} className="w-full rounded-md bg-(--panel-strong) p-2">
+            <option value="">Sin filtro de posición</option>
+            {positions.map(p => <option key={p}>{p}</option>)}
+          </select>
           <div className="max-h-56 space-y-1 overflow-auto">
             {candidates.length === 0 ? <p className="text-sm text-(--muted)">Todos los jugadores activos ya estan en este partido.</p> : null}
             {filteredCandidates.map((player) => (
@@ -985,7 +995,7 @@ function AddPlayerModal({
                 onClick={() => onAddExisting(player)}
                 className="flex w-full items-center justify-between rounded-md border border-(--border) px-3 py-2 text-left text-sm hover:bg-white/[0.04]"
               >
-                <span className="font-medium text-white">{player.name}</span>
+                <span className="font-medium text-white">{player.name} · {positionFor(player)} · H {handicapFor(player)}/5</span>
                 <Plus size={16} className="text-(--muted)" />
               </button>
             ))}
@@ -1188,10 +1198,11 @@ function playerFormForImage(row: MatchPlayer, data: SifupData): FormResult[] {
 function TeamsMatchupCard({ match, rows, data, standings }: { match: Match; rows: MatchPlayer[]; data: SifupData; standings: Map<string, PlayerStanding> }) {
   const players = data.players;
   const [isExporting, setIsExporting] = useState(false);
-  const byPointsDesc = (a: MatchPlayer, b: MatchPlayer) =>
+  const byPosition = (a: MatchPlayer, b: MatchPlayer) =>
+    comparePositions(playerForMatchRow(a, players), playerForMatchRow(b, players)) ||
     (standingForMatchRow(b, players, standings)?.points ?? 0) - (standingForMatchRow(a, players, standings)?.points ?? 0);
-  const teamA = rows.filter((row) => row.team === "A" && row.attendanceStatus === "confirmed").sort(byPointsDesc);
-  const teamB = rows.filter((row) => row.team === "B" && row.attendanceStatus === "confirmed").sort(byPointsDesc);
+  const teamA = rows.filter((row) => row.team === "A" && row.attendanceStatus === "confirmed").sort(byPosition);
+  const teamB = rows.filter((row) => row.team === "B" && row.attendanceStatus === "confirmed").sort(byPosition);
   const pointsA = teamRankingTotal(rows, players, standings, "A");
   const pointsB = teamRankingTotal(rows, players, standings, "B");
 
@@ -1279,12 +1290,14 @@ function TeamMatchupPanel({
       <div className={`mt-4 space-y-2.5 border-t pt-3 ${dividerClass}`}>
         {rows.map((row) => {
           const isArq = playerForMatchRow(row, players)?.isGoalkeeper === true;
+          const player = playerForMatchRow(row, players);
           const form = playerFormForImage(row, data);
           return (
             <div key={row.id} className="flex items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
                 <span className="truncate text-sm font-bold text-white">{row.name}</span>
+                <span className="text-xs text-(--muted)">{positionFor(player)} · {handicapFor(player)}/5</span>
                 {isArq ? (
                   <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[8px] font-black uppercase tracking-wider text-amber-500" title="Arquero">
                     🧤
@@ -1871,6 +1884,8 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
   const [resultNotes, setResultNotes] = useState(result?.notes ?? "");
   const [editingMatch, setEditingMatch] = useState<Pick<Match, "date" | "time" | "location" | "matchFormat" | "squadTarget"> | null>(null);
   const [error, setError] = useState("");
+  const [positionDraft, setPositionDraft] = useState<Player | null>(null);
+  const [positionError, setPositionError] = useState("");
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [showAddPlayer, setShowAddPlayer] = useState(false);
   const [associatingRowId, setAssociatingRowId] = useState<string | null>(null);
@@ -2264,6 +2279,44 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
       {!isAdmin ? <AdminOnlyNotice label="Vista publica: equipos y resultado son solo lectura." /> : null}
       {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
 
+      {(isRoyal ? canPlayers : isAdmin || canPlayers) ? (
+        <details className="mb-4 rounded-lg border border-(--border) p-3">
+          <summary className="cursor-pointer font-bold text-white">{isRoyal ? "Posiciones y hándicap" : "Posiciones, hándicap y duelos"}</summary>
+          {canPlayers ? (
+            <div className="my-3 flex flex-wrap gap-2">
+              {rows.filter(row => row.attendanceStatus === "confirmed")
+                .sort((a, b) => comparePositions(playerForMatchRow(a, data.players), playerForMatchRow(b, data.players)))
+                .map(row => {
+                  const player = playerForMatchRow(row, data.players);
+                  if (!player) return <span key={row.id} className="p-2 text-xs text-(--muted)">{row.name} · Asociar jugador para editar</span>;
+                  return (
+                    <button key={row.id} type="button" onClick={() => { setPositionDraft(player); setPositionError(""); }}
+                      className="rounded-md border border-(--border) px-3 py-2 text-left text-sm hover:border-(--green)">
+                      <Pencil size={12} className="mr-1 inline" />{row.name}
+                      <span className="block text-xs text-(--gold)">{positionFor(player)} · H {handicapFor(player)}/5</span>
+                    </button>
+                  );
+                })}
+            </div>
+          ) : null}
+          {!isRoyal && <NewMatchTeamSuggestion rows={rows} players={data.players} standings={standings} />}
+        </details>
+      ) : null}
+      {positionDraft ? (
+        <Modal title={positionDraft.name} onClose={() => setPositionDraft(null)}>
+          <PositionFields player={positionDraft} onChange={setPositionDraft} />
+          {positionError ? <p role="alert" className="text-(--gold)">{positionError}</p> : null}
+          <Button className="mt-3" disabled={isPending || !positionDraft.positionProfile} onClick={() => startTransition(async () => {
+            try {
+              await savePositionAction(positionDraft.id, positionDraft.positionProfile);
+              commit(current => upsertPlayer(current, positionDraft));
+              setPositionDraft(null);
+            } catch {
+              setPositionError("No se pudo guardar la posición. Intenta de nuevo.");
+            }
+          })}>Guardar en la ficha</Button>
+        </Modal>
+      ) : null}
       {!isRoyal && hasTeamsAssigned(rows) ? (
         <TeamsMatchupCard match={currentMatch} rows={rows} data={data} standings={standings} />
       ) : null}
@@ -2326,7 +2379,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
               </div>
               <p className="text-xs text-(--muted)">El formato describe los equipos. Al cambiarlo se propone un cupo predeterminado, que puedes ajustar para 6x6 o 7x7.</p>
               {editingMatch.matchFormat === "rey_de_la_cancha" && currentMatch.matchFormat !== "rey_de_la_cancha" ? (
-                <p className="text-xs text-(--gold)">Se van a crear 3 equipos nuevos y se va a repartir a los jugadores confirmados por ranking. Podras renombrar los equipos y mover jugadores despues de guardar.</p>
+                <p className="text-xs text-(--gold)">Se van a crear 3 equipos nuevos y se va a repartir a los jugadores confirmados por posición y hándicap. Podras renombrar los equipos y mover jugadores despues de guardar.</p>
               ) : null}
               {editingMatch.matchFormat !== "rey_de_la_cancha" && currentMatch.matchFormat === "rey_de_la_cancha" ? (
                 <p className="text-xs text-(--gold)">Los equipos y juegos de Rey de la Cancha ya registrados quedan guardados pero dejan de mostrarse; el partido vuelve a usar equipos Rojo/Amarillo.</p>
@@ -2465,7 +2518,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
       </Card>
 
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <CopyBlock title="Resumen de equipos" text={isRoyal ? royalTeamsMessage(currentMatch, matchTeams, rows) : teamsMessage(currentMatch, rows, data.players, data.monthlyPayments)} />
+        <CopyBlock title="Resumen de equipos" text={isRoyal ? royalTeamsMessage(currentMatch, matchTeams, rows, data.players) : teamsMessage(currentMatch, rows, data.players, data.monthlyPayments)} />
         <CopyBlock title="Resumen del partido" text={matchSummaryMessage(currentMatch, rows, data.players, data.monthlyPayments)} />
       </div>
 

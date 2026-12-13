@@ -8,7 +8,7 @@ import { Save, Shield, Sparkles } from "lucide-react";
 import { Button, Card, NewMatchTeamSuggestion, PageTitle, RoyalTeamRoster, useSifupData, type InitialDataProps } from "./ui";
 import { saveMatchDetailAction, saveMatchTeamsAction } from "@/app/actions";
 import { squadTargetFor } from "@/lib/sifup-constants";
-import { applyBalancedRoyalTeams, applyBalancedTeams, buildStandingsMap, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
+import { teamHandicap, comparePositions, handicapFor, positionFor, applyBalancedRoyalTeams, applyBalancedTeams, buildStandingsMap, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
 import { playerForMatchRow, sortByWhatsappOrder, whatsappOrderFor } from "@/lib/store";
 import type { AttendanceStatus, MatchPlayer, MatchTeam, Player, Team } from "@/lib/types";
 
@@ -48,7 +48,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
       setRows((current) => applyBalancedRoyalTeams(current, data.players, standings, teamIds));
     }
 
-    const unassignedRows = rows.filter((row) => row.attendanceStatus === "confirmed" && !matchTeams.some((team) => team.id === row.teamId));
+    const unassignedRows = rows.filter((row) => row.attendanceStatus === "confirmed" && !matchTeams.some((team) => team.id === row.teamId)).sort((a, b) => comparePositions(playerForMatchRow(a, data.players), playerForMatchRow(b, data.players)));
 
     function saveRoyalRoster() {
       setError("");
@@ -91,7 +91,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
           <p className="text-xs font-bold text-(--muted)">{unassignedRows.length > 0 ? `${unassignedRows.length} jugador(es) sin equipo` : "Todos los confirmados tienen equipo"}</p>
           <Button variant="secondary" onClick={rebalanceRoyalTeams} disabled={isPending || !canAssign} className="h-8 px-2.5 text-xs">
             <Sparkles size={14} />
-            Autoasignar por Ranking
+            Autoasignar por posición
           </Button>
         </div>
         {unassignedRows.length > 0 ? (
@@ -99,12 +99,12 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             <h2 className="text-sm font-bold text-white">Sin equipo ({unassignedRows.length})</h2>
             <ul className="space-y-1.5">
               {unassignedRows.map((row) => {
-                const isArq = playerForMatchRow(row, data.players)?.isGoalkeeper === true;
+                const player = playerForMatchRow(row, data.players);
                 return (
                   <li key={row.id} className="flex items-center justify-between gap-2 rounded border border-white/10 bg-black/10 px-2 py-1.5">
                     <span className="truncate text-sm font-semibold text-white">
                       {row.name}
-                      {isArq ? <span className="ml-1 text-[8px] font-black text-amber-500 uppercase">ARQ</span> : null}
+                       · {positionFor(player)} · H {handicapFor(player)}/5
                     </span>
                     <select
                       value=""
@@ -141,10 +141,12 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
 
   const pointsA = teamA.reduce((sum, row) => sum + (standingForMatchRow(row, data.players, standings)?.points ?? 0), 0);
   const pointsB = teamB.reduce((sum, row) => sum + (standingForMatchRow(row, data.players, standings)?.points ?? 0), 0);
+  const handicapA = teamHandicap(teamA, data.players);
+  const handicapB = teamHandicap(teamB, data.players);
   const pointsDifference = Math.abs(pointsA - pointsB);
-  // Orden operativo: primero el ranking mensual y las galletas siempre al final.
-  // Dentro de cada bloque conservamos desempates estables por puntos y número de WhatsApp.
-  const sortByMonthlyRankingThenGalleta = (teamRows: MatchPlayer[]) => [...teamRows].sort((left, right) => {
+  const sortByPosition = (teamRows: MatchPlayer[]) => [...teamRows].sort((left, right) => {
+    const byPosition = comparePositions(playerForMatchRow(left, data.players), playerForMatchRow(right, data.players));
+    if (byPosition) return byPosition;
     const leftIsGalleta = left.attendanceStatus === "galleta" || left.attendanceStatus === "waitlist";
     const rightIsGalleta = right.attendanceStatus === "galleta" || right.attendanceStatus === "waitlist";
     if (leftIsGalleta !== rightIsGalleta) return leftIsGalleta ? 1 : -1;
@@ -162,9 +164,9 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
       || whatsappOrderFor(left) - whatsappOrderFor(right)
       || left.name.localeCompare(right.name, "es");
   });
-  const sortedTeamA = sortByMonthlyRankingThenGalleta(teamA);
-  const sortedTeamB = sortByMonthlyRankingThenGalleta(teamB);
-  const sortedUnassigned = sortByMonthlyRankingThenGalleta(unassigned);
+  const sortedTeamA = sortByPosition(teamA);
+  const sortedTeamB = sortByPosition(teamB);
+  const sortedUnassigned = sortByPosition(unassigned);
 
   function handleTeamChange(rowId: string, team: Team) {
     setRows((current) =>
@@ -223,12 +225,13 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
 
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--border) bg-white/[0.04] px-3 py-2">
-          <p className={`text-xs font-bold ${pointsDifference === 0 ? "text-(--green)" : "text-(--muted)"}`}>
-            {pointsDifference === 0 ? "Equipos equilibrados" : `Diferencia: ${pointsDifference} pts`} · {teamRows.length}/{squadTarget} para jugar
+          <p className="text-xs font-bold text-(--muted)">
+            Hándicap · Rojo {handicapA} · Amarillo {handicapB} · Diferencia {Math.abs(handicapA - handicapB)}<br />
+            {pointsDifference === 0 ? "Igual puntaje de ranking" : `Diferencia: ${pointsDifference} pts`} · {teamRows.length}/{squadTarget} para jugar
           </p>
           <Button variant="secondary" onClick={resetBalancedTeams} disabled={isPending || !canAssign} className="h-8 px-2.5 text-xs">
             <Sparkles size={14} />
-            Equilibrar por Ranking
+            Equilibrar por posición
           </Button>
         </div>
 
@@ -311,7 +314,7 @@ function TeamSelectorRow({ row, onChange, players, standings, disabled }: { row:
             </span>
           ) : null}
         </p>
-        <p className="text-xs text-(--muted)">{standing ? <><span>#{standing.rank} · </span><span className="text-sm font-black text-(--gold)">{standing.points} pts</span></> : "Sin ranking"}</p>
+        <p className="text-xs text-(--muted)">{positionFor(player)} · H {handicapFor(player)}/5 · {standing ? <><span>#{standing.rank} · </span><span className="text-sm font-black text-(--gold)">{standing.points} pts</span></> : "Sin ranking"}</p>
       </div>
       <div className="flex shrink-0 items-center gap-1" role="group" aria-label={`Asignar equipo a ${row.name}`}>
         <button

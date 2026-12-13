@@ -16,6 +16,7 @@ import {
   saveMatchWithPlayers,
   saveMonthlyPayment,
   savePlayer,
+  savePosition,
   setMatchFinalStanding,
   setMatchPlayerPaymentStatus,
   startMatchGame,
@@ -118,6 +119,12 @@ export async function saveMatchDetailAction(matchId: string, rows: MatchPlayer[]
 export async function setMatchPlayerPaymentStatusAction(rowId: string, status: "paid" | "unpaid") {
   await requirePermission("payments");
   await setMatchPlayerPaymentStatus(rowId, status);
+  revalidateSifupViews();
+}
+
+export async function savePositionAction(id: string, profile: Player["positionProfile"]) {
+  await requirePermission("players");
+  await savePosition(id, profile);
   revalidateSifupViews();
 }
 

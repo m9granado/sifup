@@ -346,7 +346,7 @@ function createServer() {
     "generate_balanced_teams",
     {
       title: "Generar equipos equilibrados",
-      description: "Genera y guarda equipos balanceados automaticamente. Ordena todos los confirmados por puntos del ranking global +100 si son arqueros (solo para el calculo; no modifica el ranking). Reparte en serpentin 1→Rojo, 2→Amarillo, 3→Amarillo, 4→Rojo, enfrentando cada pareja consecutiva, sin incorporar arqueros despues. Excluye banca y out. Sobreescribe los equipos actuales.",
+      description: "Genera y guarda equipos balanceados automaticamente. Prioriza arqueros y empareja por posición y hándicap, con el ranking como desempate. Separa a los rivales de cada pareja y prioriza al equipo con menor hándicap acumulado. Excluye banca y out. Sobreescribe los equipos actuales.",
       inputSchema: {
         matchId: z.string().optional().describe("ID del partido. Si se omite, se usa el proximo partido."),
         date: z.string().optional().describe("Fecha YYYY-MM-DD si no se entrega matchId."),

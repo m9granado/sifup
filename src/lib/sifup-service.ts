@@ -1167,7 +1167,7 @@ export async function generateBalancedTeams(input: { matchId?: string; date?: st
   return {
     status: "updated",
     match: { id: match.id, date: match.date, weekLabel: match.weekLabel },
-    note: `${assigned} jugadores asignados a equipos equilibrados desde el ranking.`,
+    note: `${assigned} jugadores asignados a equipos por posición, hándicap y ranking.`,
     teams: {
       A: confirmedSorted.filter((row) => row.team === "A").map(publicMatchPlayer),
       B: confirmedSorted.filter((row) => row.team === "B").map(publicMatchPlayer),

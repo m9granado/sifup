@@ -141,7 +141,7 @@ function NewMatchRoyalTeamSuggestion<T extends RoyalAssignableRow>({
     <div className="space-y-3 rounded-md border border-(--border) bg-white/[0.04] p-3">
       <div>
         <p className="text-sm font-black uppercase tracking-wide text-white">Sugerencia automatica · 3 equipos</p>
-        <p className="mt-1 text-xs text-(--muted)">Reparto serpentina por ranking en grupos de 3. Los arqueros refuerzan siempre al equipo con menos puntos.</p>
+        <p className="mt-1 text-xs text-(--muted)">Primero los arqueros. Se reparte por posición y hándicap en grupos de tres. El ranking desempata.</p>
       </div>
       <div className="grid gap-2 lg:grid-cols-3">
         {teamIds.map((teamId, teamIndex) => {
@@ -168,14 +168,14 @@ function NewMatchRoyalTeamSuggestion<T extends RoyalAssignableRow>({
                   ))}
                 </select>
               </div>
-              <p className={`text-xs font-black uppercase ${colorClasses.text}`}>{teamRows.length} jug · {points} pts</p>
+              <p className={`text-xs font-black uppercase ${colorClasses.text}`}>{teamRows.length} jug · {points} pts · H {teamRows.reduce((sum, item) => sum + item.handicap, 0)}</p>
               <div className="space-y-1">
                 {teamRows.map((item) => {
                   const isArq = playerForMatchRow(item.row, players)?.isGoalkeeper === true;
                   return (
                     <div key={`${item.index}-${item.row.name}`} className="rounded border border-white/10 bg-black/10 px-2 py-1">
                       <p className="truncate text-xs font-semibold text-white">
-                        #{item.standing?.rank ?? "SR"} {item.row.name}
+                        {item.row.name} · {item.position} · H {item.handicap}/5
                         {isArq ? <span className="ml-1 text-[8px] font-black text-amber-500 uppercase">ARQ</span> : null}
                       </p>
                     </div>

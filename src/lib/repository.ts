@@ -1,4 +1,6 @@
 import "server-only";
+import { z } from "zod";
+import { positions } from "./types";
 import type { TransactionSql } from "postgres";
 import { planCourtPayment, type CourtPaymentInput } from "./court-payments";
 import { planSchedule, planCourtExpense, type ScheduleEntry, type CourtExpenseInput } from "./court-operations";
@@ -31,6 +33,7 @@ type PlayerRow = {
   active: boolean;
   short_name: string;
   is_goalkeeper: boolean;
+  position_profile: Player["positionProfile"] | null;
   created_at: Date | string;
   updated_at: Date | string;
 };
@@ -210,6 +213,7 @@ export async function getSifupData(client?: ReturnType<typeof getSql> | Transact
       active: row.active,
       shortName: row.short_name || "",
       isGoalkeeper: Boolean(row.is_goalkeeper),
+      positionProfile: row.position_profile ?? undefined,
       createdAt: iso(row.created_at),
       updatedAt: iso(row.updated_at),
     })),
@@ -644,12 +648,28 @@ export async function setMatchPlayerPaymentStatus(rowId: string, status: "paid" 
   `;
 }
 
+function parsePositionProfile(profile: Player["positionProfile"]) {
+  return z.object({
+    position: z.enum(positions),
+    levels: z.partialRecord(z.enum(positions), z.number().int().min(1).max(5)),
+  }).parse(profile);
+}
+
+export async function savePosition(id: string, input: Player["positionProfile"]) {
+  const profile = parsePositionProfile(input);
+  const sql = requireDatabase();
+  const result = await sql`update players set position_profile = ${sql.json(profile)}, is_goalkeeper = ${profile.position === "Arquero"}, updated_at = now() where id = ${id}`;
+  if (!result.count) throw new Error("No se encontró al jugador.");
+}
+
 export async function savePlayer(player: Player, guestName?: string, canEditFinances = true) {
+  const profile = player.positionProfile && parsePositionProfile(player.positionProfile);
+  const goalkeeper = profile ? profile.position === "Arquero" : player.isGoalkeeper;
   const sql = requireDatabase();
   await sql.begin(async (tx) => {
     await tx`
-      insert into players (id, name, nickname, phone, payment_plan, skill_level, active, short_name, is_goalkeeper, created_at, updated_at)
-      values (${player.id}, ${player.name}, ${player.nickname}, ${player.phone}, ${canEditFinances ? player.paymentPlan : "perMatch"}, ${player.skillLevel}, ${player.active}, ${player.shortName || ""}, ${player.isGoalkeeper}, ${player.createdAt}, ${player.updatedAt})
+      insert into players (id, name, nickname, phone, payment_plan, skill_level, active, short_name, is_goalkeeper, position_profile, created_at, updated_at)
+      values (${player.id}, ${player.name}, ${player.nickname}, ${player.phone}, ${canEditFinances ? player.paymentPlan : "perMatch"}, ${player.skillLevel}, ${player.active}, ${player.shortName || ""}, ${goalkeeper}, ${profile ? tx.json(profile) : null}, ${player.createdAt}, ${player.updatedAt})
       on conflict (id) do update set
         name = excluded.name,
         nickname = excluded.nickname,
@@ -659,6 +679,7 @@ export async function savePlayer(player: Player, guestName?: string, canEditFina
         active = excluded.active,
         short_name = excluded.short_name,
         is_goalkeeper = excluded.is_goalkeeper,
+        position_profile = coalesce(excluded.position_profile, players.position_profile),
         updated_at = excluded.updated_at
     `;
 

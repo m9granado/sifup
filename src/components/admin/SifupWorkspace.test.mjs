@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
-import { applyBalancedTeams, buildRankedTeamRows } from '../../lib/standings.ts';
+import { buildRankedRoyalTeamRows, applyBalancedTeams, buildRankedTeamRows } from '../../lib/standings.ts';
 
 const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL('./ui.tsx', import.meta.url), 'utf8');
@@ -80,6 +80,37 @@ for (const keepers of [[], [13], [12, 13]]) {
   });
 }
 
+test('pairs by position and active handicap, with versatile players filling odd lines', () => {
+  const { players, rows, standings } = fixture([12, 13]);
+  players[0].positionProfile = { position: 'Defensa', levels: { Defensa: 1, Delantero: 5 } };
+  players[1].positionProfile = { position: 'Defensa', levels: { Defensa: 4 } };
+  players[2].positionProfile = { position: 'Mediocampista', levels: { Mediocampista: 5 } };
+  players[8].positionProfile = { position: 'Todas', levels: { Todas: 5 } };
+  const ranked = buildRankedTeamRows(rows, players, standings);
+  assert.deepEqual(ranked.slice(0, 6).map(x => x.index), [12, 13, 1, 0, 2, 8]);
+  assert.equal(new Set(ranked.map(x => x.index)).size, 14);
+  assert.equal(ranked[3].handicap, 1);
+});
+
+test('a lone goalkeeper stays first without splitting a complete defensive pair', () => {
+  const { players, rows, standings } = fixture([2]);
+  for (const p of players.slice(0, 2)) p.positionProfile = { position: 'Defensa', levels: {} };
+  const ranked = buildRankedTeamRows(rows.slice(0, 3), players, standings);
+  assert.deepEqual(ranked.map(x => x.position), ['Arquero', 'Defensa', 'Defensa']);
+  assert.notEqual(ranked[0].duel, ranked[1].duel);
+  assert.equal(ranked[1].duel, ranked[2].duel);
+});
+
+test('royal splits three keepers and three defenders even with tied rankings', () => {
+  const { players, rows } = fixture([11, 12, 13]);
+  for (const p of players.slice(0, 3)) p.positionProfile = { position: 'Defensa', levels: { Defensa: 4 } };
+  const ranked = buildRankedRoyalTeamRows(rows, players, new Map());
+  for (const role of ['Arquero', 'Defensa']) {
+    assert.equal(new Set(ranked.filter(x => x.position === role).map(x => x.suggestedTeamIndex)).size, 3);
+  }
+  assert.deepEqual([0, 1, 2].map(i => ranked.filter(x => x.suggestedTeamIndex === i).length).sort(), [4, 5, 5]);
+});
+
 test('unranked keeper uses zero base points; bench and out never enter the draw', () => {
   const { players, rows, standings } = fixture([13]);
   standings.delete('player-13');
@@ -91,19 +122,19 @@ test('unranked keeper uses zero base points; bench and out never enter the draw'
   assert.deepEqual(applyBalancedTeams(rows, players, standings).slice(-2).map(row => row.team), ['none', 'none']);
 });
 
-test('keeper bonus adds exactly 100 points and preserves ranking tiebreaks', () => {
+test('goalkeeper precedes even players above 100 points', () => {
   const { players, rows, standings } = fixture([13]);
   standings.set('player-0', { rank: 1, points: 150 });
   standings.set('player-1', { rank: 2, points: 100 });
   standings.set('player-13', { rank: 14, points: 0 });
-  assert.deepEqual(buildRankedTeamRows(rows, players, standings).slice(0, 3).map(item => item.row.playerId), ['player-0', 'player-1', 'player-13']);
+  assert.deepEqual(buildRankedTeamRows(rows, players, standings).slice(0, 3).map(item => item.row.playerId), ['player-13', 'player-0', 'player-1']);
 });
 
-test('review displays draw positions and the keeper bonus without changing historical points', () => {
+test('review displays draw positions and handicap without changing historical points', () => {
   const props = fixture([13]);
   const html = renderToStaticMarkup(NewMatchTeamSuggestion(props));
   assert.match(html, /#1 - Rojo/);
-  assert.match(html, /2 \+ 100 pts para reparto/);
+  assert.match(html, /Arquero · H 3\/5 · 2 pts/);
   assert.ok(html.indexOf('Jugador 14') < html.indexOf('Jugador 1<'));
   assert.equal(props.standings.get('player-13').points, 2);
 });
