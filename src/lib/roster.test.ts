@@ -479,7 +479,7 @@ function closePageHarness(initialData: SifupData, action: typeof import("../app/
     "@/lib/sifup-date": fixtureRequire("./sifup-date.ts"),
     "@/lib/matches-overview": fixtureRequire("./matches-overview.ts"),
     "@/lib/whatsapp": { teamsMessage: () => "", matchSummaryMessage: () => "" },
-    "./AuthMode": { useIsAdmin: () => true },
+    "./AuthMode": { usePermission: () => true },
     "next/navigation": { useRouter: () => ({ refresh: () => { refreshes++; } }) },
     "@/app/actions": { closeMatchRosterAction: action, updateMatchAction: unexpectedWrite, saveMatchDetailAction: unexpectedWrite },
     window: { location: { reload: () => { reloads++; } } },

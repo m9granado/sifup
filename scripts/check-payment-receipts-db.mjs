@@ -37,13 +37,12 @@ const service = loadTs('src/lib/sifup-service.ts', (name) => {
   return require(path.resolve(root, 'src/lib', name));
 });
 const route = loadTs('src/app/mcp/route.ts', (name) => {
+  if (name === '@/lib/auth') return { authorizeMcp: req => req.headers.get('authorization') === 'Bearer offline-receipt-test-only' };
   if (name === '@/lib/sifup-service') return service;
   if (name === '@/lib/court-payment-service') return {};
   if (name.startsWith('@/lib/')) return require(path.join(root, 'src/lib', name.slice('@/lib/'.length)));
   return require(name);
 });
-const oldToken = process.env.SIFUP_MCP_TOKEN;
-process.env.SIFUP_MCP_TOKEN = 'offline-receipt-test-only';
 async function rpc(method, params, authorized = true) {
   const response = await route.POST(new Request('http://localhost/mcp', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(authorized ? { Authorization: 'Bearer offline-receipt-test-only' } : {}) },
@@ -216,7 +215,5 @@ try {
   assert.deepEqual(await allBusiness(), preDedup);
   console.log('PASS: synthetic Marcio/Cooper/Jonathan; migration upgrade/repeatability; real repository SQL + MCP transport/list/schema/read/correct/retry; date-only/offset/UTC; no extra money/status change; German/Mella debt and Danniels promise protected; both match rewrites, monthly/roster upserts, UI payment helpers, note/team updates; new and partial receipts; legacy paidAt retry preservation. No live DB/network.');
 } finally {
-  if (oldToken === undefined) delete process.env.SIFUP_MCP_TOKEN;
-  else process.env.SIFUP_MCP_TOKEN = oldToken;
   await db.close();
 }

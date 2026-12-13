@@ -4,7 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarPlus, Plus, Save, WalletCards } from "lucide-react";
 import { MatchesList } from "./MatchesList";
-import { useIsAdmin } from "./AuthMode";
+import { usePermission } from "./AuthMode";
 import { Button, Card, CtaLink, Input, NewMatchTeamSuggestion, PageTitle, useSifupData, type InitialDataProps } from "./ui";
 import { saveMatchAction } from "@/app/actions";
 import { parseWhatsAppList } from "@/lib/parser";
@@ -42,7 +42,7 @@ function nextWeekDates(latestDate: string, count: number) {
 }
 
 export function MatchesPage({ initialData }: InitialDataProps) {
-  const isAdmin = useIsAdmin();
+  const isAdmin = usePermission("matches");
   const { data, commit } = useSifupData(initialData);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState("");

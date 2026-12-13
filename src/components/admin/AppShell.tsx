@@ -5,17 +5,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { LogIn, LogOut } from "lucide-react";
 import { logoutAction } from "@/app/actions";
-import { AuthModeProvider } from "./AuthMode";
+import { AuthModeContext, type Access } from "./AuthMode";
 import { MainNav } from "./MainNav";
 
 export function AppShell({
   children,
-  isAdmin,
-  canPayments,
+  access,
 }: {
   children: React.ReactNode;
-  isAdmin: boolean;
-  canPayments: boolean;
+  access: Access;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -52,7 +50,7 @@ export function AppShell({
     };
   }, [menuOpen]);
   return (
-    <AuthModeProvider isAdmin={isAdmin}>
+    <AuthModeContext.Provider value={access}>
       <div className={`shell${menuOpen ? " menu-open" : ""}`}>
         <header className="mobile-header" inert={menuOpen}>
           <Link className="mobile-brand" href="/dashboard" aria-label="SIFUP">
@@ -80,20 +78,20 @@ export function AppShell({
             <Image src="/brand/sifup-logo-preferred.png" alt="SIFUP" width={1015} height={600} />
           </Link>
 
-          <MainNav isAdmin={isAdmin} canPayments={canPayments} />
+          <MainNav />
 
           <div className="sidebar-auth">
-            {isAdmin ? (
+            {access ? (
               <form action={logoutAction}>
                 <button type="submit">
                   <LogOut size={16} />
-                  Logout
+                  Cerrar sesión
                 </button>
               </form>
             ) : (
               <Link href="/login">
                 <LogIn size={16} />
-                Admin
+                Iniciar sesión
               </Link>
             )}
           </div>
@@ -102,6 +100,6 @@ export function AppShell({
 
         <main className="content" inert={menuOpen}>{children}</main>
       </div>
-    </AuthModeProvider>
+    </AuthModeContext.Provider>
   );
 }

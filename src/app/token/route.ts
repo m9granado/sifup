@@ -1,4 +1,5 @@
-import { packRefreshToken, unpackAuthorizationCode, unpackRefreshToken, verifyPkce } from "@/lib/oauth";
+import { isActiveAdmin } from "@/lib/auth";
+import { issueTokens, unpackAuthorizationCode, unpackRefreshToken, verifyPkce } from "@/lib/oauth";
 
 export const dynamic = "force-dynamic";
 
@@ -15,16 +16,9 @@ async function readBody(request: Request) {
   return Object.fromEntries(Array.from(form.entries()).map(([key, value]) => [key, String(value)]));
 }
 
-function issueTokens(clientId: string) {
-  const accessToken = process.env.SIFUP_MCP_TOKEN;
-  if (!accessToken) return null;
-  return {
-    access_token: accessToken,
-    token_type: "Bearer",
-    expires_in: 60 * 60 * 24 * 30,
-    refresh_token: packRefreshToken(clientId),
-    scope: "mcp",
-  };
+async function tokenResponse(grant: { clientId: string; userId: string }) {
+  if (!await isActiveAdmin(grant.userId)) return errorResponse("invalid_grant", "Acceso no autorizado.");
+  return Response.json(issueTokens(grant), { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -49,9 +43,7 @@ export async function POST(request: Request) {
       return errorResponse("invalid_grant", "code_verifier invalido.");
     }
 
-    const tokens = issueTokens(clientId);
-    if (!tokens) return errorResponse("server_error", "SIFUP_MCP_TOKEN no configurado.", 500);
-    return Response.json(tokens);
+    return tokenResponse(payload);
   }
 
   if (grantType === "refresh_token") {
@@ -61,9 +53,8 @@ export async function POST(request: Request) {
     const payload = unpackRefreshToken(refreshToken);
     if (!payload) return errorResponse("invalid_grant", "refresh_token invalido o expirado.");
 
-    const tokens = issueTokens(payload.clientId);
-    if (!tokens) return errorResponse("server_error", "SIFUP_MCP_TOKEN no configurado.", 500);
-    return Response.json(tokens);
+    if (body.client_id && body.client_id !== payload.clientId) return errorResponse("invalid_grant", "client_id no coincide.");
+    return tokenResponse(payload);
   }
 
   return errorResponse("unsupported_grant_type", "grant_type no soportado.");

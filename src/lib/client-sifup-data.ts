@@ -1,10 +1,20 @@
 import "server-only";
-import { getCurrentUser } from "./auth";
+import { can } from "./permissions";
+import { getCurrentUser, getPlayerLogin } from "./auth";
 import { getSifupData } from "./repository";
 import { projectSifupData } from "./sifup-projection";
 
 export async function getClientSifupData() {
   const [user, data] = await Promise.all([getCurrentUser(), getSifupData()]);
-  const allowed = (permission: "players" | "matches" | "payments") => Boolean(user && (user.role === "admin" || user.permissions.includes(permission)));
-  return projectSifupData(data, { contacts: allowed("players") || allowed("matches"), notes: allowed("matches"), finances: allowed("payments") });
+  return projectSifupData(data, { contacts: can(user, "players") || can(user, "matches"), notes: can(user, "matches"), finances: can(user, "payments") });
+}
+
+export async function getPlayerPageProps(id: string) {
+  const user = await getCurrentUser();
+  const canManageLogins = can(user, "users");
+  const [initialData, playerLogin] = await Promise.all([
+    getClientSifupData(),
+    canManageLogins ? getPlayerLogin(id) : null,
+  ]);
+  return { id, initialData, playerLogin, canManageLogins };
 }

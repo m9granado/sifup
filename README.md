@@ -6,7 +6,8 @@ SIFUP is a football group dashboard for managing match operations, players, paym
 
 ```bash
 npm install
-npm run db:setup
+npm run db:schema
+npm run db:admin
 npm run dev
 ```
 
@@ -33,14 +34,13 @@ Use `npm run dev:safe` on Windows when working locally. It starts Next.js throug
 
 Copy `.env.example` to `.env.local` and set:
 
-- `SIFUP_ADMIN_PASSWORD`: admin password used by the login form.
+For an empty database only, set `SIFUP_ADMIN_EMAIL` and `SIFUP_ADMIN_PASSWORD` locally for `npm run db:admin`, then remove both. The web app uses only active accounts in `app_users`. Never run `db:seed` or `db:setup` on a live database. They replace club data and unlink players from accounts.
 - `SESSION_SECRET`: secret used to sign the session cookie.
 - `DATABASE_URL`: Supabase/Postgres connection string used by the server data repository.
-- `SIFUP_MCP_TOKEN`: bearer token required by the private MCP endpoint.
 
 Without `SESSION_SECRET`, local development falls back to a dev-only default, but production should always set it explicitly. Without `DATABASE_URL`, public pages fall back to the bundled seed data so builds still work, but admin mutations require a real database.
 
-Public users can open the dashboard, matches, payments, players, and standings without logging in. Phone numbers and WhatsApp links only render after admin login.
+Public views are read-only. Payments, contacts and editing require the corresponding permissions.
 
 ## MCP
 
@@ -53,7 +53,7 @@ https://sifup.vercel.app/mcp
 Every MCP request must include:
 
 ```text
-Authorization: Bearer <SIFUP_MCP_TOKEN>
+Authorization: Bearer <OAuth access_token>
 ```
 
 Tools:
@@ -90,33 +90,23 @@ PGLITE_MODULE="$TMPDIR/sifup-court-db-check/node_modules/@electric-sql/pglite" n
 
 The database check runs PostgreSQL in memory, executes the real repository through a tagged-SQL adapter, checks transaction rollback and preserved payments, then calls the real MCP HTTP transport for authorization, tool discovery, reporting, preview, apply and retry. It does not test network connections to Supabase, production deployment, multi-session concurrency or rendered UI.
 
-### OpenClaw / static bearer token clients
+### OAuth
 
-Clients that let you set a raw header can skip OAuth entirely:
-
-```bash
-openclaw mcp set sifup "{\"url\":\"https://sifup.vercel.app/mcp\",\"headers\":{\"Authorization\":\"Bearer <SIFUP_MCP_TOKEN>\"}}"
-```
-
-### claude.ai / ChatGPT (OAuth)
-
-Consumer connector UIs (claude.ai, chatgpt.com) require OAuth discovery instead of a manual header. SIFUP implements a minimal single-user OAuth 2.1 shim that wraps the same `SIFUP_MCP_TOKEN`:
+Reconnect legacy clients using OAuth. Shared bearer tokens are no longer accepted.
 
 - `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-authorization-server`: discovery metadata.
 - `POST /register`: dynamic client registration (RFC 7591). No storage — the issued `client_id` is a signed token encoding the client's `redirect_uris`.
-- `GET/POST /authorize`: shows a password form (reuses `SIFUP_ADMIN_PASSWORD`); on success issues a short-lived authorization code (PKCE `S256` required) and redirects back to the client.
-- `POST /token`: exchanges the code (or a `refresh_token`) for an access token, which is simply `SIFUP_MCP_TOKEN` itself.
-
-Just add `https://sifup.vercel.app/mcp` as a custom connector in claude.ai or chatgpt.com; the client discovers and drives the OAuth flow automatically, prompting for the admin password once.
+- `GET/POST /authorize` requires an active administrator email and password and PKCE S256.
+- `POST /token` issues signed access tokens (one hour) and refresh tokens (one year). Both are tied to the administrator. Every MCP request and token exchange rechecks the account.
 
 ## Deployment
 
 For Vercel:
 
-- Set `SIFUP_ADMIN_PASSWORD`, `SESSION_SECRET`, and `DATABASE_URL` in Project Settings.
+- Set `SESSION_SECRET`, and `DATABASE_URL` in Project Settings.
 - Use the default Next.js build flow; `npm run build` is the local equivalent.
 - `npm run start` is only for local production testing after a build.
-- Run `npm run db:setup` locally against the Supabase `DATABASE_URL` before using production, or run `npm run db:schema` and `npm run db:seed` separately.
+- Apply `npm run db:schema` before deployment. Use `npm run db:admin` only for an empty database.
 
 ## Migration Notes
 

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Check, Medal, Pencil, Share, Sparkles, Trophy, X } from "lucide-react";
-import { useIsAdmin } from "./AuthMode";
+import { usePermission } from "./AuthMode";
 import { Button, Modal, PlayerEditorForm, useSifupData, type InitialDataProps } from "./ui";
 import { savePlayerAction } from "@/app/actions";
 import { TEAM_NAME } from "@/lib/sifup-constants";
@@ -13,7 +13,7 @@ import { downloadStandingsImage, type FormResult } from "@/lib/teams-image";
 import type { PaymentPlan, Player } from "@/lib/types";
 
 export function StandingsPage({ initialData }: InitialDataProps) {
-  const isAdmin = useIsAdmin();
+  const isAdmin = usePermission("players");
   const { data, commit } = useSifupData(initialData);
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
   const [error, setError] = useState("");

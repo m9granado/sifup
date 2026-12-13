@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, ChevronLeft, ChevronRight, Clock, MessageCircle, Pencil, Plus, Save, Shield, TriangleAlert, X } from "lucide-react";
-import { useIsAdmin } from "./AuthMode";
+import { usePermission } from "./AuthMode";
 import { AdminOnlyNotice, Button, Card, Input, Modal, PageTitle, PaymentBadge, PlayerEditorForm, PlayerMergeForm, changeRosterMembership, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
 import { removePlayerLoginAction, saveMonthlyPaymentAction, savePlayerAction, savePlayerLoginAction, setMatchPlayerPaymentStatusAction, type PlayerLoginInput } from "@/app/actions";
 import type { PlayerLogin } from "@/lib/auth";
@@ -19,7 +19,7 @@ function pendingForMatchRow(row: MatchPlayer) {
 
 
 export function PlayersPage({ initialData }: InitialDataProps) {
-  const isAdmin = useIsAdmin();
+  const isAdmin = usePermission("players");
   const { data, commit } = useSifupData(initialData);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -175,6 +175,49 @@ function PlayerDirectoryTable({ players, data, month, isAdmin, onEdit }: { playe
 }
 
 
+function PlayerAccessCard({ playerId, playerLogin, editHref }: {
+  playerId: string;
+  playerLogin: PlayerLogin | null;
+  editHref?: string;
+}) {
+  const router = useRouter();
+  const [editingLogin, setEditingLogin] = useState(false);
+  return (
+    <Card className="mt-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-black uppercase tracking-wide text-(--muted)">Acceso al sistema</p>
+          <h2 className="mt-1 text-xl font-black text-white">Cuenta</h2>
+        </div>
+        {editHref ? (
+          <Link href={editHref} className={linkButtonClass}>
+            <Shield size={16} />
+            {playerLogin ? "Editar acceso" : "Crear acceso"}
+          </Link>
+        ) : !editingLogin ? (
+          <Button variant="secondary" onClick={() => setEditingLogin(true)}>
+            <Shield size={16} />
+            {playerLogin ? "Editar acceso" : "Crear acceso"}
+          </Button>
+        ) : null}
+      </div>
+      {editingLogin ? (
+        <PlayerLoginForm playerId={playerId} login={playerLogin} onClose={() => setEditingLogin(false)} onSaved={() => router.refresh()} />
+      ) : playerLogin ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-white">{playerLogin.email}</span>
+          <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${playerLogin.role === "admin" ? "bg-(--gold)/15 text-(--gold)" : "bg-white/10 text-(--muted)"}`}>
+            {playerLogin.role === "admin" ? "Administrador" : "Miembro"}
+          </span>
+          {!playerLogin.active ? <span className="rounded-full bg-(--red)/15 px-2 py-0.5 text-xs font-bold text-(--red)">Inactivo</span> : null}
+        </div>
+      ) : (
+        <p className="text-sm text-(--muted)">Este jugador todavia no tiene una cuenta para iniciar sesion.</p>
+      )}
+    </Card>
+  );
+}
+
 function PlayerLoginForm({
   playerId,
   login,
@@ -222,7 +265,7 @@ function PlayerLoginForm({
   return (
     <div className="space-y-3">
       <Input label="Email" value={email} onChange={setEmail} type="email" />
-      <Input label={login ? "Nuevo password (dejar vacio para no cambiarlo)" : "Password"} value={password} onChange={setPassword} type="password" />
+      <Input label={login ? "Nueva clave (dejar en blanco para mantenerla)" : "Clave"} value={password} onChange={setPassword} type="password" />
       <label className="flex items-center gap-2 text-sm font-medium text-(--muted)">
         <input type="checkbox" checked={role === "admin"} onChange={(event) => setRole(event.target.checked ? "admin" : "member")} disabled={isSaving} />
         <span>Administrador (acceso total)</span>
@@ -581,7 +624,8 @@ export function PlayerDetailPage({
   playerLogin = null,
   canManageLogins = false,
 }: { id: string; playerLogin?: PlayerLogin | null; canManageLogins?: boolean } & InitialDataProps) {
-  const isAdmin = useIsAdmin();
+  const isAdmin = usePermission("players");
+  const canPayments = usePermission("payments");
   const { data, commit } = useSifupData(initialData);
   const [error, setError] = useState("");
   const player = data.players.find((item) => item.id === id);
@@ -664,31 +708,7 @@ export function PlayerDetailPage({
         </div>
         <p className="shrink-0 text-3xl font-black leading-none text-(--gold)">{stats.points}<span className="ml-1 text-sm text-(--gold)/70">pts</span></p>
       </section>
-      {canManageLogins ? (
-        <Card className="mt-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-black uppercase tracking-wide text-(--muted)">Acceso al sistema</p>
-              <h2 className="mt-1 text-xl font-black text-white">Login</h2>
-            </div>
-            <Link href={editHref} className={linkButtonClass}>
-              <Shield size={16} />
-              {playerLogin ? "Editar acceso" : "Crear acceso"}
-            </Link>
-          </div>
-          {playerLogin ? (
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-white">{playerLogin.email}</span>
-              <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${playerLogin.role === "admin" ? "bg-(--gold)/15 text-(--gold)" : "bg-white/10 text-(--muted)"}`}>
-                {playerLogin.role === "admin" ? "Administrador" : "Miembro"}
-              </span>
-              {!playerLogin.active ? <span className="rounded-full bg-(--red)/15 px-2 py-0.5 text-xs font-bold text-(--red)">Inactivo</span> : null}
-            </div>
-          ) : (
-            <p className="text-sm text-(--muted)">Este jugador todavia no tiene una cuenta para iniciar sesion.</p>
-          )}
-        </Card>
-      ) : null}
+      {canManageLogins ? <PlayerAccessCard playerId={player.id} playerLogin={playerLogin} editHref={editHref} /> : null}
       {data.clubFinance.id ? <Card className="mt-4 space-y-3">
         <div>
           <p className="text-xs font-black uppercase tracking-wide text-(--muted)">Trayectoria</p>
@@ -697,7 +717,7 @@ export function PlayerDetailPage({
         <PlayerMonthlyHistory
           summaries={monthSummaries}
           today={today}
-          isAdmin={isAdmin}
+          isAdmin={canPayments}
           onToggleRoster={toggleMonthlyRoster}
           onTogglePaid={toggleMonthlyPaid}
           onToggleMatchPaid={toggleMatchPaid}
@@ -714,14 +734,13 @@ export function PlayerEditPage({
   playerLogin = null,
   canManageLogins = false,
 }: { id: string; playerLogin?: PlayerLogin | null; canManageLogins?: boolean } & InitialDataProps) {
-  const isAdmin = useIsAdmin();
+  const isAdmin = usePermission("players");
   const router = useRouter();
   const { data, commit } = useSifupData(initialData);
-  const [editingLogin, setEditingLogin] = useState(false);
   const [error, setError] = useState("");
   const player = data.players.find((item) => item.id === id);
 
-  if (!isAdmin) return <PageTitle title="Acceso restringido" description="Solo un administrador puede editar jugadores." />;
+  if (!isAdmin && !canManageLogins) return <PageTitle title="Acceso restringido" description="No tienes permiso para editar jugadores." />;
   if (!player) return <PageTitle title="Jugador no encontrado" description="No existe en la base de datos." />;
 
   const backHref = `/players/${player.id}`;
@@ -747,39 +766,11 @@ export function PlayerEditPage({
         action={<Link href={backHref} className={linkButtonClass}><ChevronLeft size={16} />Volver a la ficha</Link>}
       />
       {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
-      <Card className="space-y-3">
+      {isAdmin ? <Card className="space-y-3">
         <h2 className="text-lg font-black text-white">Datos del jugador</h2>
         <PlayerEditorForm player={player} onSave={savePlayer} allowMerge={false} />
-      </Card>
-      {canManageLogins ? (
-        <Card className="mt-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-black uppercase tracking-wide text-(--muted)">Acceso al sistema</p>
-              <h2 className="mt-1 text-xl font-black text-white">Login</h2>
-            </div>
-            {!editingLogin ? (
-              <Button variant="secondary" onClick={() => setEditingLogin(true)}>
-                <Shield size={16} />
-                {playerLogin ? "Editar acceso" : "Crear acceso"}
-              </Button>
-            ) : null}
-          </div>
-          {editingLogin ? (
-            <PlayerLoginForm playerId={player.id} login={playerLogin} onClose={() => setEditingLogin(false)} onSaved={() => router.refresh()} />
-          ) : playerLogin ? (
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-white">{playerLogin.email}</span>
-              <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${playerLogin.role === "admin" ? "bg-(--gold)/15 text-(--gold)" : "bg-white/10 text-(--muted)"}`}>
-                {playerLogin.role === "admin" ? "Administrador" : "Miembro"}
-              </span>
-              {!playerLogin.active ? <span className="rounded-full bg-(--red)/15 px-2 py-0.5 text-xs font-bold text-(--red)">Inactivo</span> : null}
-            </div>
-          ) : (
-            <p className="text-sm text-(--muted)">Este jugador todavia no tiene una cuenta para iniciar sesion.</p>
-          )}
-        </Card>
-      ) : null}
+      </Card> : null}
+      {canManageLogins ? <PlayerAccessCard playerId={player.id} playerLogin={playerLogin} /> : null}
       {canManageLogins && data.clubFinance.id ? <Card className="mt-4 space-y-3">
         <h2 className="text-lg font-black text-amber-500">Fusionar jugador</h2>
         <PlayerMergeForm player={player} players={data.players} onMerged={(targetId) => { router.replace(`/players/${targetId}`); router.refresh(); }} />

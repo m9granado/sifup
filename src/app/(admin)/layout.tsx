@@ -3,10 +3,9 @@ import { getCurrentUser } from "@/lib/auth";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentUser();
-  const isAdmin = Boolean(user);
-  const canPayments = Boolean(user && (user.role === "admin" || user.permissions.includes("payments")));
+  const access = user && { role: user.role, permissions: user.permissions };
   return (
-    <AppShell isAdmin={isAdmin} canPayments={canPayments}>
+    <AppShell access={access}>
       {children}
     </AppShell>
   );

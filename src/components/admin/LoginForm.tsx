@@ -13,7 +13,7 @@ export function LoginForm() {
         <label htmlFor="email">
           Correo
         </label>
-        <input id="email" name="email" type="email" required autoComplete="email" placeholder="tu@correo.com" />
+        <input id="email" name="email" type="email" required autoComplete="username" placeholder="tu@correo.com" />
       </div>
       <div className="login-field">
         <label htmlFor="password">

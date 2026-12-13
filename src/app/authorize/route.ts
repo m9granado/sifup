@@ -1,4 +1,4 @@
-import { validPassword } from "@/lib/auth";
+import { authenticateUser } from "@/lib/auth";
 import { packAuthorizationCode, unpackClientId } from "@/lib/oauth";
 
 export const dynamic = "force-dynamic";
@@ -63,7 +63,7 @@ function renderPage(options: { params: AuthorizeParams; error?: string; clientNa
   h1 { font-size: 1.25rem; margin: 0 0 8px; color: #111827; }
   p { font-size: 0.9rem; color: #4b5563; line-height: 1.5; }
   label { display: block; font-size: 0.85rem; color: #374151; margin: 16px 0 4px; }
-  input[type="password"] { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 0.95rem; }
+  input[type="email"], input[type="password"] { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 0.95rem; }
   button { margin-top: 20px; width: 100%; padding: 10px; background: #047857; color: #fff; border: none; border-radius: 6px; font-size: 0.95rem; cursor: pointer; }
   button:hover { background: #065f46; }
   .error { color: #b91c1c; font-size: 0.85rem; margin-top: 8px; }
@@ -73,11 +73,13 @@ function renderPage(options: { params: AuthorizeParams; error?: string; clientNa
 <main>
   <p style="text-transform:uppercase;letter-spacing:0.12em;font-size:0.75rem;font-weight:600;color:#047857;">SIFUP</p>
   <h1>Autorizar acceso MCP</h1>
-  <p>${clientName ? escapeHtml(clientName) : "Una aplicacion"} quiere conectarse al MCP privado de SIFUP. Ingresa la contrasena de admin para autorizar.</p>
+  <p>${clientName ? escapeHtml(clientName) : "Una aplicacion"} quiere conectarse al MCP privado de SIFUP. Ingresa tu correo y contrase&ntilde;a de administrador para autorizar.</p>
   <form method="POST">
     ${hiddenFields}
-    <label for="password">Contrasena</label>
-    <input type="password" id="password" name="password" autofocus required>
+    <label for="email">Correo</label>
+    <input type="email" id="email" name="email" autocomplete="username" autofocus required>
+    <label for="password">Contrase&ntilde;a</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required>
     ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     <button type="submit">Autorizar</button>
   </form>
@@ -142,15 +144,16 @@ export async function POST(request: Request) {
     });
   }
 
-  const password = form.get("password");
-  if (typeof password !== "string" || !validPassword(password)) {
-    return new Response(renderPage({ params, error: "Contrasena incorrecta.", clientName: client?.clientName }), {
+  const user = await authenticateUser(form);
+  if (user?.role !== "admin") {
+    return new Response(renderPage({ params, error: "Credenciales de administrador incorrectas.", clientName: client?.clientName }), {
       status: 401,
       headers: { "content-type": "text/html; charset=utf-8" },
     });
   }
 
   const code = packAuthorizationCode({
+    userId: user.id,
     clientId: params.clientId as string,
     redirectUri: params.redirectUri as string,
     codeChallenge: params.codeChallenge as string,

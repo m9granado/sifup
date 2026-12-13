@@ -283,6 +283,7 @@ function rosterRoute(service, order = {}) {
   }).outputText;
   const routeModule = { exports: {} };
   vm.runInThisContext(`(function(require,module,exports){${output}\n})`, { filename })((name) => {
+    if (name === '@/lib/auth') return { authorizeMcp: req => req.headers.get('authorization') === 'Bearer fixture-admin' };
     if (name === '@/lib/sifup-service') return service;
     if (name === '@/lib/roster-order') return order;
     if (name === '@/lib/court-payment-service') return {};
@@ -296,86 +297,70 @@ function rosterRoute(service, order = {}) {
 test('explicit player rename MCP descriptor and auth preserve the current official transport', async () => {
   const { data, service, playerId, playerWrites } = renamingFixture();
   const route = rosterRoute(service);
-  const previous = process.env.SIFUP_MCP_TOKEN;
-  const localTestToken = 'synthetic-rename-test-only';
+  const localTestToken = 'fixture-admin';
   const request = (method, params, token = localTestToken) => new Request('http://localhost/mcp', {
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream',
       authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
-  try {
-    delete process.env.SIFUP_MCP_TOKEN;
-    assert.equal((await route.POST(request('tools/list', {}))).status, 401);
-    process.env.SIFUP_MCP_TOKEN = localTestToken;
-    assert.equal((await route.POST(request('tools/call', { name: 'rename_player', arguments: { playerId, name: 'Nacho Galaz' } }, 'wrong'))).status, 401);
-    const listed = await (await route.POST(request('tools/list', {}))).json();
-    const descriptor = listed.result.tools.find(tool => tool.name === 'rename_player');
-    assert.ok(descriptor);
-    assert.deepEqual(descriptor.inputSchema.required, ['playerId', 'name']);
-    assert.deepEqual(Object.keys(descriptor.inputSchema.properties), ['playerId', 'name']);
-    assert.equal(descriptor.annotations.idempotentHint, true);
-    const missing = await (await route.POST(request('tools/call', { name: 'rename_player', arguments: { name: 'Nacho Galaz' } }))).json();
-    assert.equal(missing.result.isError, true);
-    assert.equal(playerWrites(), 0);
-    const call = () => route.POST(request('tools/call', { name: 'rename_player', arguments: { playerId, name: 'Nacho Galaz' } }));
-    const renamed = (await (await call()).json()).result.structuredContent;
-    assert.equal(renamed.name, 'Nacho Galaz');
-    assert.equal(renamed.playerId, playerId);
-    assert.equal(renamed.changed, true);
-    const readback = (await service.getPlayerStandings({ minPlayed: 0 })).standings.find(item => item.id === playerId);
-    assert.equal(readback.name, 'Nacho Galaz');
-    assert.equal(readback.points, 14);
-    const repeated = (await (await call()).json()).result.structuredContent;
-    assert.equal(repeated.changed, false);
-    assert.equal(playerWrites(), 1);
-    assert.equal(data.matches[0].status, 'roster_locked');
-  } finally {
-    if (previous === undefined) delete process.env.SIFUP_MCP_TOKEN;
-    else process.env.SIFUP_MCP_TOKEN = previous;
-  }
+  assert.equal((await route.POST(request('tools/list', {}, ''))).status, 401);
+  assert.equal((await route.POST(request('tools/call', { name: 'rename_player', arguments: { playerId, name: 'Nacho Galaz' } }, 'wrong'))).status, 401);
+  const listed = await (await route.POST(request('tools/list', {}))).json();
+  const descriptor = listed.result.tools.find(tool => tool.name === 'rename_player');
+  assert.ok(descriptor);
+  assert.deepEqual(descriptor.inputSchema.required, ['playerId', 'name']);
+  assert.deepEqual(Object.keys(descriptor.inputSchema.properties), ['playerId', 'name']);
+  assert.equal(descriptor.annotations.idempotentHint, true);
+  const missing = await (await route.POST(request('tools/call', { name: 'rename_player', arguments: { name: 'Nacho Galaz' } }))).json();
+  assert.equal(missing.result.isError, true);
+  assert.equal(playerWrites(), 0);
+  const call = () => route.POST(request('tools/call', { name: 'rename_player', arguments: { playerId, name: 'Nacho Galaz' } }));
+  const renamed = (await (await call()).json()).result.structuredContent;
+  assert.equal(renamed.name, 'Nacho Galaz');
+  assert.equal(renamed.playerId, playerId);
+  assert.equal(renamed.changed, true);
+  const readback = (await service.getPlayerStandings({ minPlayed: 0 })).standings.find(item => item.id === playerId);
+  assert.equal(readback.name, 'Nacho Galaz');
+  assert.equal(readback.points, 14);
+  const repeated = (await (await call()).json()).result.structuredContent;
+  assert.equal(repeated.changed, false);
+  assert.equal(playerWrites(), 1);
+  assert.equal(data.matches[0].status, 'roster_locked');
 });
 
 test('official MCP roster closure descriptor, authentication, readback and idempotence use the real SDK route', async () => {
   const { data, service, matchId, writes } = closingFixture();
   const route = rosterRoute(service);
-  const previous = process.env.SIFUP_MCP_TOKEN;
-  const localTestToken = 'synthetic-roster-test-only';
+  const localTestToken = 'fixture-admin';
   const request = (method, params, token = localTestToken) => new Request('http://localhost/mcp', {
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream',
       authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
-  try {
-    delete process.env.SIFUP_MCP_TOKEN;
-    assert.equal((await route.POST(request('tools/list', {}))).status, 401);
-    process.env.SIFUP_MCP_TOKEN = localTestToken;
-    assert.equal((await route.POST(request('tools/call', { name: 'close_match_roster', arguments: { matchId } }, 'wrong'))).status, 401);
-    assert.equal(writes(), 0);
-    const listed = await (await route.POST(request('tools/list', {}))).json();
-    const descriptor = listed.result.tools.find(tool => tool.name === 'close_match_roster');
-    assert.ok(descriptor);
-    assert.deepEqual(descriptor.inputSchema.required, ['matchId']);
-    assert.deepEqual(Object.keys(descriptor.inputSchema.properties), ['matchId']);
-    assert.equal(descriptor.annotations.idempotentHint, true);
-    const missing = await (await route.POST(request('tools/call', { name: 'close_match_roster', arguments: {} }))).json();
-    assert.equal(missing.result.isError, true);
-    assert.equal(writes(), 0);
-    const before = structuredClone(data);
-    const call = () => route.POST(request('tools/call', { name: 'close_match_roster', arguments: { matchId } }));
-    const closed = (await (await call()).json()).result.structuredContent;
-    assert.equal(closed.match.status, 'roster_locked');
-    assert.equal(closed.changed, true);
-    const second = (await (await call()).json()).result.structuredContent;
-    assert.equal(second.changed, false);
-    assert.deepEqual(second.match, closed.match);
-    assert.equal(writes(), 1);
-    assert.deepEqual(data.matchPlayers, before.matchPlayers);
-    assert.deepEqual(data.monthlyPayments, before.monthlyPayments);
-    assert.deepEqual(data.results, before.results);
-    assert.equal((await route.GET()).status, 405);
-    assert.equal((await route.DELETE()).status, 405);
-  } finally {
-    if (previous === undefined) delete process.env.SIFUP_MCP_TOKEN;
-    else process.env.SIFUP_MCP_TOKEN = previous;
-  }
+  assert.equal((await route.POST(request('tools/list', {}, ''))).status, 401);
+  assert.equal((await route.POST(request('tools/call', { name: 'close_match_roster', arguments: { matchId } }, 'wrong'))).status, 401);
+  assert.equal(writes(), 0);
+  const listed = await (await route.POST(request('tools/list', {}))).json();
+  const descriptor = listed.result.tools.find(tool => tool.name === 'close_match_roster');
+  assert.ok(descriptor);
+  assert.deepEqual(descriptor.inputSchema.required, ['matchId']);
+  assert.deepEqual(Object.keys(descriptor.inputSchema.properties), ['matchId']);
+  assert.equal(descriptor.annotations.idempotentHint, true);
+  const missing = await (await route.POST(request('tools/call', { name: 'close_match_roster', arguments: {} }))).json();
+  assert.equal(missing.result.isError, true);
+  assert.equal(writes(), 0);
+  const before = structuredClone(data);
+  const call = () => route.POST(request('tools/call', { name: 'close_match_roster', arguments: { matchId } }));
+  const closed = (await (await call()).json()).result.structuredContent;
+  assert.equal(closed.match.status, 'roster_locked');
+  assert.equal(closed.changed, true);
+  const second = (await (await call()).json()).result.structuredContent;
+  assert.equal(second.changed, false);
+  assert.deepEqual(second.match, closed.match);
+  assert.equal(writes(), 1);
+  assert.deepEqual(data.matchPlayers, before.matchPlayers);
+  assert.deepEqual(data.monthlyPayments, before.monthlyPayments);
+  assert.deepEqual(data.results, before.results);
+  assert.equal((await route.GET()).status, 405);
+  assert.equal((await route.DELETE()).status, 405);
 });
 
 function orderFixture() {
@@ -512,30 +497,23 @@ test('explicit roster order summary has slots11-14 empty without Libre and keeps
 test('explicit roster order real SDK descriptor requires exact IDs and authenticates before writing', async () => {
   const { matchId, wanted, service, updates } = orderFixture();
   const route = rosterRoute({}, service);
-  const prior = process.env.SIFUP_MCP_TOKEN;
-  const token = 'synthetic-order-only';
+  const token = 'fixture-admin';
   const request = (method, params, auth = token) => new Request('http://localhost/mcp', {
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${auth}` },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
-  try {
-    process.env.SIFUP_MCP_TOKEN = token;
-    assert.equal((await route.POST(request('tools/list', {}, 'wrong'))).status, 401);
-    assert.equal(updates(), 0);
-    const listed = (await (await route.POST(request('tools/list', {}))).json()).result.tools;
-    const descriptor = listed.find(tool => tool.name === 'reorder_match_roster');
-    assert.deepEqual(descriptor.inputSchema.required, ['matchId', 'orderedMatchPlayerIds']);
-    assert.deepEqual(Object.keys(descriptor.inputSchema.properties), ['matchId', 'orderedMatchPlayerIds']);
-    assert.equal(descriptor.annotations.idempotentHint, true);
-    const call = async args => (await (await route.POST(request('tools/call', { name: 'reorder_match_roster', arguments: args }))).json()).result;
-    assert.equal((await call({ orderedMatchPlayerIds: wanted })).isError, true);
-    assert.equal(updates(), 0);
-    assert.equal((await call({ matchId, orderedMatchPlayerIds: wanted })).structuredContent.changed, true);
-    assert.equal((await call({ matchId, orderedMatchPlayerIds: wanted })).structuredContent.changed, false);
-  } finally {
-    if (prior === undefined) delete process.env.SIFUP_MCP_TOKEN;
-    else process.env.SIFUP_MCP_TOKEN = prior;
-  }
+  assert.equal((await route.POST(request('tools/list', {}, 'wrong'))).status, 401);
+  assert.equal(updates(), 0);
+  const listed = (await (await route.POST(request('tools/list', {}))).json()).result.tools;
+  const descriptor = listed.find(tool => tool.name === 'reorder_match_roster');
+  assert.deepEqual(descriptor.inputSchema.required, ['matchId', 'orderedMatchPlayerIds']);
+  assert.deepEqual(Object.keys(descriptor.inputSchema.properties), ['matchId', 'orderedMatchPlayerIds']);
+  assert.equal(descriptor.annotations.idempotentHint, true);
+  const call = async args => (await (await route.POST(request('tools/call', { name: 'reorder_match_roster', arguments: args }))).json()).result;
+  assert.equal((await call({ orderedMatchPlayerIds: wanted })).isError, true);
+  assert.equal(updates(), 0);
+  assert.equal((await call({ matchId, orderedMatchPlayerIds: wanted })).structuredContent.changed, true);
+  assert.equal((await call({ matchId, orderedMatchPlayerIds: wanted })).structuredContent.changed, false);
 });
 
 for (const keepers of [[], [13], [12, 13]]) {
@@ -918,7 +896,7 @@ test('MCP contract: add_player_to_match.amountDue is a real zod schema — optio
     if (name === 'zod') return serviceRequire('zod');
     if (name === '@/lib/sifup-service' || name === '@/lib/court-payment-service' || name === '@/lib/roster-order') return noopToolStub;
     if (name === '@/lib/sifup-constants') return { PER_MATCH_AMOUNT: 5000, PUBLIC_BASE_URL: 'https://example.test' };
-    if (name === '@/lib/oauth-policy') return { buildResourceMetadataChallenge: () => '' };
+    if (name === '@/lib/auth') return { authorizeMcp: () => false };
     return serviceRequire(name);
   }, routeModule, routeModule.exports);
 

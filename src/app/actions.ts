@@ -2,9 +2,9 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { createSession, destroySession, validPassword, requirePermission, hasPermission, ensurePlayerLoginSchema } from "@/lib/auth";
+import { createSession, destroySession, authenticateUser, requirePermission, hasPermission } from "@/lib/auth";
 import { getSql, hasDatabaseUrl } from "@/lib/db";
-import { hashPassword } from "@/lib/auth";
+import { hashPassword } from "@/lib/password";
 import { randomUUID } from "crypto";
 import {
   clearMatchFinalStanding,
@@ -31,19 +31,9 @@ import type { ClubExpense, Match, MatchGame, MatchPlayer, MatchResult, MatchTeam
 export type LoginState = { error: string };
 
 export async function loginAction(_state: LoginState, formData: FormData): Promise<LoginState> {
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
-  const password = String(formData.get("password") ?? "");
-  if (!hasDatabaseUrl()) return { error: "No hay una conexión de base de datos configurada." };
-  const sql = getSql();
-  let users = await sql<Array<{ id: string; password_hash: string }>>`select id, password_hash from app_users where email = ${email} and active = true`;
-  // Bootstrap the first administrator once from env vars, then all access is database-driven.
-  if (!users[0] && process.env.SIFUP_ADMIN_EMAIL && email === process.env.SIFUP_ADMIN_EMAIL.trim().toLowerCase() && validPassword(password)) {
-    const id = randomUUID();
-    await sql`insert into app_users (id, email, password_hash, role) values (${id}, ${email}, ${hashPassword(password)}, 'admin') on conflict (email) do nothing`;
-    users = await sql<Array<{ id: string; password_hash: string }>>`select id, password_hash from app_users where email = ${email} and active = true`;
-  }
-  if (!users[0] || !validPassword(password, users[0].password_hash)) return { error: "Correo o contraseña incorrectos." };
-  await createSession(users[0].id);
+  const user = await authenticateUser(formData);
+  if (!user) return { error: "Correo o contraseña incorrectos." };
+  await createSession(user.id);
   redirect("/dashboard");
 }
 
@@ -169,52 +159,29 @@ export async function mergePlayersAction(sourceId: string, targetId: string) {
 
 export type PlayerLoginInput = { email: string; password?: string; role: "admin" | "member"; active: boolean };
 
-async function setPlayerLoginPermissions(sql: ReturnType<typeof getSql>, userId: string, role: "admin" | "member") {
-  await sql`delete from user_permissions where user_id = ${userId}`;
-  if (role === "admin") {
-    await sql`
-      insert into user_permissions (user_id, permission)
-      select ${userId}, permission
-      from unnest(array['dashboard', 'matches', 'players', 'payments', 'standings', 'users']::text[]) as permission
-    `;
-  }
-}
-
 export async function savePlayerLoginAction(playerId: string, input: PlayerLoginInput) {
   await requirePermission("users");
   if (!hasDatabaseUrl()) throw new Error("No hay una conexión de base de datos configurada.");
   const email = input.email.trim().toLowerCase();
   if (!email) throw new Error("El email es obligatorio.");
   const sql = getSql();
-  await ensurePlayerLoginSchema(sql);
 
   try {
-    const existing = await sql<Array<{ id: string }>>`select id from app_users where player_id = ${playerId}`;
-
-    if (existing[0]) {
-      if (input.password) {
-        await sql`
-          update app_users
-          set email = ${email}, role = ${input.role}, active = ${input.active}, password_hash = ${hashPassword(input.password)}, updated_at = now()
-          where id = ${existing[0].id}
-        `;
-      } else {
-        await sql`
-          update app_users
-          set email = ${email}, role = ${input.role}, active = ${input.active}, updated_at = now()
-          where id = ${existing[0].id}
-        `;
+    const hash = input.password ? hashPassword(input.password) : null;
+    await sql.begin(async (tx) => {
+      const [existing] = await tx<Array<{ id: string; role: string }>>
+        `select id, role from app_users where player_id = ${playerId} for update`;
+      if (!existing) {
+        if (!hash) throw new Error("La clave es obligatoria para crear el acceso.");
+        await tx`insert into app_users (id, email, password_hash, role, active, player_id)
+          values (${randomUUID()}, ${email}, ${hash}, ${input.role}, ${input.active}, ${playerId})`;
+        return;
       }
-      await setPlayerLoginPermissions(sql, existing[0].id, input.role);
-    } else {
-      if (!input.password) throw new Error("El password es obligatorio para crear el acceso.");
-      const id = randomUUID();
-      await sql`
-        insert into app_users (id, email, password_hash, role, active, player_id)
-        values (${id}, ${email}, ${hashPassword(input.password)}, ${input.role}, ${input.active}, ${playerId})
-      `;
-      await setPlayerLoginPermissions(sql, id, input.role);
-    }
+      await tx`update app_users set email = ${email}, role = ${input.role}, active = ${input.active},
+        password_hash = coalesce(${hash}, password_hash), updated_at = now() where id = ${existing.id}`;
+      // Admins inherit all permissions from their role. Clear stale grants on role changes only.
+      if (existing.role !== input.role) await tx`delete from user_permissions where user_id = ${existing.id}`;
+    });
   } catch (err) {
     if (err instanceof Error && /unique/i.test(err.message)) {
       throw new Error("Ese email ya está en uso por otra cuenta.");
@@ -229,7 +196,6 @@ export async function removePlayerLoginAction(playerId: string) {
   await requirePermission("users");
   if (!hasDatabaseUrl()) throw new Error("No hay una conexión de base de datos configurada.");
   const sql = getSql();
-  await ensurePlayerLoginSchema(sql);
   await sql`delete from app_users where player_id = ${playerId}`;
   revalidatePath(`/players/${playerId}`);
 }

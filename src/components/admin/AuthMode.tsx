@@ -1,19 +1,11 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import { can, type Permission, type SessionUser } from "@/lib/permissions";
 
-const AuthModeContext = createContext(false);
+export type Access = Pick<SessionUser, "role" | "permissions"> | null;
+export const AuthModeContext = createContext<Access>(null);
 
-export function AuthModeProvider({
-  isAdmin,
-  children,
-}: {
-  isAdmin: boolean;
-  children: React.ReactNode;
-}) {
-  return <AuthModeContext.Provider value={isAdmin}>{children}</AuthModeContext.Provider>;
-}
-
-export function useIsAdmin() {
-  return useContext(AuthModeContext);
+export function usePermission(permission: Permission) {
+  return can(useContext(AuthModeContext), permission);
 }

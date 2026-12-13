@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Cookie, MapPin, MessageCircle, Pencil, Plus, RotateCcw, Save, Search, Share, Shield, Trophy, UserMinus, UserPlus, Users, X } from "lucide-react";
-import { useIsAdmin } from "./AuthMode";
+import { usePermission } from "./AuthMode";
 import { AdminOnlyNotice, Button, Card, CopyBlock, Input, Modal, PageTitle, PaymentBadge, RoyalTeamRoster, Stat, royalTeamRankingTotal, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
 import { clearMatchFinalStandingAction, closeMatchRosterAction, finishMatchGameAction, saveMatchAction, saveMatchDetailAction, savePlayerAction, setMatchFinalStandingAction, startMatchGameAction, updateMatchAction, updateMatchGameScoreAction } from "@/app/actions";
 import { matchStatusLabels } from "@/lib/matches-overview";
@@ -961,7 +961,7 @@ function AddPlayerModal({
   candidates: Player[];
   onClose: () => void;
   onAddExisting: (player: Player) => void;
-  onCreateAndAdd: (name: string, phone: string) => void;
+  onCreateAndAdd?: (name: string, phone: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [name, setName] = useState("");
@@ -992,7 +992,7 @@ function AddPlayerModal({
             {candidates.length > 0 && filteredCandidates.length === 0 ? <p className="py-4 text-center text-sm text-(--muted)">No hay jugadores que coincidan.</p> : null}
           </div>
         </div>
-        <div className="space-y-2 border-t border-(--border) pt-3">
+        {onCreateAndAdd ? <div className="space-y-2 border-t border-(--border) pt-3">
           <p className="text-sm font-medium text-(--muted)">Jugador nuevo</p>
           <Input label="Nombre" value={name} onChange={setName} />
           <Input label="Telefono (opcional)" value={phone} onChange={setPhone} />
@@ -1000,7 +1000,7 @@ function AddPlayerModal({
             <UserPlus size={16} />
             Crear y agregar
           </Button>
-        </div>
+        </div> : null}
       </div>
     </Modal>
   );
@@ -1860,7 +1860,8 @@ export function CloseRosterDialog({ proposal, pending, error, onConfirm, onCance
 }
 
 export function MatchDetailPage({ id, initialData }: { id: string } & InitialDataProps) {
-  const isAdmin = useIsAdmin();
+  const canPlayers = usePermission("players");
+  const isAdmin = usePermission("matches");
   const { data, commit } = useSifupData(initialData);
   const [isPending, startTransition] = useTransition();
   const match = data.matches.find((item) => item.id === id);
@@ -2456,7 +2457,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
             onOpenDetails: openDetails,
             onRemove: removeRow,
             onAddPlayer: () => setShowAddPlayer(true),
-            onAssociate: setAssociatingRowId,
+            onAssociate: canPlayers ? setAssociatingRowId : undefined,
             onQuickSetAttendanceStatus: quickSetAttendanceStatus,
             onSetAttendanceStatus: setAttendanceStatus,
           } : {})}
@@ -2476,11 +2477,11 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
             updateRow(editingIndex, patch);
             setEditingIndex(null);
           }}
-          onAssociate={() => {
+          onAssociate={canPlayers ? () => {
             const rowId = rows[editingIndex].id;
             setEditingIndex(null);
             setAssociatingRowId(rowId);
-          }}
+          } : undefined}
         />
       ) : null}
 
@@ -2489,7 +2490,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
           candidates={data.players.filter((player) => player.active && !rows.some((row) => row.playerId === player.id))}
           onClose={() => setShowAddPlayer(false)}
           onAddExisting={addExistingPlayer}
-          onCreateAndAdd={createAndAddPlayer}
+          onCreateAndAdd={canPlayers ? createAndAddPlayer : undefined}
         />
       ) : null}
       {associatingRowId ? (

@@ -130,13 +130,12 @@ for (const permission of ['payments', 'matches']) {
   await assert.rejects(actions.linkCourtPaymentAction({ ...input, dryRun: false }), /permission denied/);
 }
 const route = loadTs('src/app/mcp/route.ts', (name) => {
+  if (name === '@/lib/auth') return { authorizeMcp: req => req.headers.get('authorization') === 'Bearer offline-court-test-only' };
   if (name === '@/lib/court-payment-service') return service;
   if (name === '@/lib/sifup-service') return new Proxy({}, { get: () => async () => ({}) });
   if (name.startsWith('@/lib/')) return require(path.join(root, 'src/lib', name.slice('@/lib/'.length)));
   return require(name);
 });
-const oldToken = process.env.SIFUP_MCP_TOKEN;
-process.env.SIFUP_MCP_TOKEN = 'offline-court-test-only';
 async function request(method, params, authorized = true) {
   return route.POST(new Request('http://localhost/mcp', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(authorized ? { Authorization: 'Bearer offline-court-test-only' } : {}) },
@@ -160,8 +159,6 @@ try {
   const replay = await (await request('tools/call', { name: 'transfer_court_payment', arguments: { ...args, dryRun: false } })).json();
   assert.equal(replay.result.structuredContent.unchanged, true);
 } finally {
-  if (oldToken === undefined) delete process.env.SIFUP_MCP_TOKEN;
-  else process.env.SIFUP_MCP_TOKEN = oldToken;
   await db.close();
 }
 console.log('PASS: offline PostgreSQL migration, real repository transactions, rollback, payment preservation, protected dates/results, credit consumption; real MCP HTTP transport/auth/list/report/preview/apply/retry. Synthetic amounts only.');

@@ -1,17 +1,7 @@
 import { PlayerEditPage } from "@/components/admin/PlayersView";
-import { getClientSifupData } from "@/lib/client-sifup-data";
-import { getPlayerLogin, hasPermission } from "@/lib/auth";
+import { getPlayerPageProps } from "@/lib/client-sifup-data";
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const canManageLogins = await hasPermission("users");
-  const playerLogin = canManageLogins ? await getPlayerLogin(id) : null;
-  return (
-    <PlayerEditPage
-      id={id}
-      initialData={await getClientSifupData()}
-      playerLogin={playerLogin}
-      canManageLogins={canManageLogins}
-    />
-  );
+  return <PlayerEditPage {...await getPlayerPageProps(id)} />;
 }

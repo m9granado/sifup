@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, Pencil, WalletCards } from "lucide-react";
 import { ClubCashCard } from "./ClubCashCard";
-import { useIsAdmin } from "./AuthMode";
+import { usePermission } from "./AuthMode";
 import { AdminOnlyNotice, Button, Card, CtaLink, Modal, PageTitle, PlayerEditorForm, Stat, changeRosterMembership, useSifupData, type InitialDataProps } from "./ui";
 import { saveMonthlyPaymentAction, savePlayerAction, setMatchPlayerPaymentStatusAction } from "@/app/actions";
 import { clubCashSnapshot, clubCashYear } from "@/lib/club-cash";
@@ -46,7 +46,9 @@ type MonthlyFinanceRow = ReturnType<typeof clubCashYear>[number];
 
 
 export function PaymentsPage({ initialData }: InitialDataProps) {
-  const isAdmin = useIsAdmin();
+  const canPlayers = usePermission("players");
+  const canUsers = usePermission("users");
+  const isAdmin = usePermission("payments");
   const { data, commit } = useSifupData(initialData);
   const [error, setError] = useState("");
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
@@ -201,15 +203,15 @@ export function PaymentsPage({ initialData }: InitialDataProps) {
           onToggle={toggleMonthly}
           onYear={setPlanYear}
           financeSummary={financeSummary}
-          onEdit={startEditMonthly}
+          onEdit={canPlayers ? startEditMonthly : undefined}
         />
       </div>
       <div className="mb-4">
-        <GalletaMatchBreakdown data={data} isAdmin={isAdmin} onMarkPaid={markPaid} onEdit={startEditGalleta} />
+        <GalletaMatchBreakdown data={data} isAdmin={isAdmin} onMarkPaid={markPaid} onEdit={canPlayers ? startEditGalleta : undefined} />
       </div>
       {editingPlayer ? (
         <Modal title={editingGuestName ? `Registrar ${editingGuestName}` : `Editar ${editingPlayer.name}`} onClose={() => { setEditingPlayer(null); setEditingGuestName(null); }}>
-          <PlayerEditorForm player={editingPlayer} onSave={savePlayer} players={data.players} />
+          <PlayerEditorForm allowMerge={canUsers} player={editingPlayer} onSave={savePlayer} players={data.players} />
         </Modal>
       ) : null}
       <div className="grid gap-4 xl:grid-cols-2">

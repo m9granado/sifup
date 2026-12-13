@@ -1,3 +1,4 @@
+import { authorizeMcp } from "@/lib/auth";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
@@ -40,13 +41,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 function unauthorized() {
-  return Response.json({ error: "Unauthorized" }, { status: 401 });
-}
-
-function isAuthorized(request: Request) {
-  const expected = process.env.SIFUP_MCP_TOKEN;
-  if (!expected) return false;
-  return request.headers.get("authorization") === `Bearer ${expected}`;
+  return Response.json({ error: "Unauthorized" }, { status: 401, headers: { "WWW-Authenticate": `Bearer resource_metadata="${PUBLIC_BASE_URL}/.well-known/oauth-protected-resource"` } });
 }
 
 function createServer() {
@@ -461,7 +456,7 @@ function createServer() {
 }
 
 export async function POST(request: Request) {
-  if (!isAuthorized(request)) return unauthorized();
+  if (!(await authorizeMcp(request))) return unauthorized();
 
   const server = createServer();
   const transport = new WebStandardStreamableHTTPServerTransport({

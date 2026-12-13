@@ -1,15 +1,16 @@
 import "server-only";
 
-import { createHmac, timingSafeEqual, randomBytes, scryptSync } from "crypto";
+import { createHmac, timingSafeEqual } from "crypto";
+import { can, type Permission, type SessionUser } from "@/lib/permissions";
+import { unpackToken } from "@/lib/oauth";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import type { getSql } from "@/lib/db";
+import { getSql, hasDatabaseUrl } from "@/lib/db";
+import { validPassword } from "@/lib/password";
 import { resolveSessionSecret } from "@/lib/session-secret";
 
 const COOKIE_NAME = "sifup_session";
-export type Permission = "dashboard" | "matches" | "players" | "payments" | "standings" | "users";
-export type SessionUser = { id: string; email: string; role: "admin" | "member"; permissions: Permission[] };
-
 function getSecret() {
   return resolveSessionSecret(process.env.SESSION_SECRET, process.env.NODE_ENV);
 }
@@ -37,7 +38,6 @@ function verifySession(token?: string): string | null {
 }
 
 async function findUser(id: string): Promise<SessionUser | null> {
-  const { getSql, hasDatabaseUrl } = await import("@/lib/db");
   if (!hasDatabaseUrl()) return null;
   const sql = getSql();
   const rows = await sql<SessionUser[]>`
@@ -48,54 +48,54 @@ async function findUser(id: string): Promise<SessionUser | null> {
   return rows[0] ?? null;
 }
 
-export async function getCurrentUser(): Promise<SessionUser | null> {
+export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const cookieStore = await cookies();
   const id = verifySession(cookieStore.get(COOKIE_NAME)?.value);
   return id ? findUser(id) : null;
-}
+});
 
 export async function isAuthenticated() { return Boolean(await getCurrentUser()); }
 
 export type PlayerLogin = { email: string; role: "admin" | "member"; active: boolean };
 
-export async function ensurePlayerLoginSchema(sql: ReturnType<typeof getSql>) {
-  await sql.unsafe(`
-    alter table app_users add column if not exists player_id text references players(id) on delete set null;
-    create unique index if not exists idx_app_users_player_id on app_users(player_id) where player_id is not null;
-  `);
+export async function getPlayerLogin(playerId: string): Promise<PlayerLogin | null> {
+  if (!hasDatabaseUrl()) return null;
+  const [login] = await getSql()<PlayerLogin[]>
+    `select email, role, active from app_users where player_id = ${playerId}`;
+  return login ?? null;
 }
 
-export async function getPlayerLogin(playerId: string): Promise<PlayerLogin | null> {
-  const { getSql, hasDatabaseUrl } = await import("@/lib/db");
-  if (!hasDatabaseUrl()) return null;
-  const sql = getSql();
-  try {
-    const rows = await sql<PlayerLogin[]>`
-      select email, role, active from app_users where player_id = ${playerId}
-    `;
-    return rows[0] ?? null;
-  } catch {
-    await ensurePlayerLoginSchema(sql);
-    const rows = await sql<PlayerLogin[]>`
-      select email, role, active from app_users where player_id = ${playerId}
-    `;
-    return rows[0] ?? null;
-  }
+export async function authenticateUser(form: FormData) {
+  const email = form.get("email");
+  const password = form.get("password");
+  if (typeof email !== "string" || !email.trim() || typeof password !== "string" || !password || !hasDatabaseUrl()) return null;
+  const [user] = await getSql()<Array<Pick<SessionUser, "id" | "role"> & { password_hash: string }>>`
+    select id, role, password_hash from app_users where email = ${email.trim().toLowerCase()} and active = true`;
+  if (!user || !validPassword(password, user.password_hash)) return null;
+  return { id: user.id, role: user.role };
+}
+
+export async function isActiveAdmin(id: string) {
+  return Boolean(id && (await findUser(id))?.role === "admin");
+}
+
+export async function authorizeMcp(request: Request) {
+  const header = request.headers.get("authorization");
+  if (!header?.startsWith("Bearer ")) return false;
+  const grant = unpackToken<{ userId: string }>(header.slice(7), "access");
+  return !!grant && isActiveAdmin(grant.userId);
 }
 
 export async function hasPermission(permission: Permission) {
-  const user = await getCurrentUser();
-  return Boolean(user && (user.role === "admin" || user.permissions.includes(permission)));
+  return can(await getCurrentUser(), permission);
 }
 
 export async function requirePermission(permission: Permission) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  if (user.role !== "admin" && !user.permissions.includes(permission)) redirect("/dashboard");
+  if (!can(user, permission)) redirect("/dashboard");
   return user;
 }
-
-export const requireAdmin = () => requirePermission("matches");
 
 export async function createSession(userId: string) {
   const cookieStore = await cookies();
@@ -111,23 +111,4 @@ export async function createSession(userId: string) {
 export async function destroySession() {
   const cookieStore = await cookies();
   cookieStore.delete(COOKIE_NAME);
-}
-
-export function hashPassword(password: string) {
-  const salt = randomBytes(16).toString("hex");
-  return `${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
-}
-
-export function validPassword(password: string, stored?: string) {
-  if (!stored) {
-    const expected = process.env.SIFUP_ADMIN_PASSWORD;
-    if (!expected) return false;
-    const actualBuf = Buffer.from(password);
-    const expectedBuf = Buffer.from(expected);
-    return actualBuf.length === expectedBuf.length && timingSafeEqual(actualBuf, expectedBuf);
-  }
-  const [salt, hash] = stored.split(":");
-  if (!salt || !hash) return false;
-  const actual = scryptSync(password, salt, 64).toString("hex");
-  return actual.length === hash.length && timingSafeEqual(Buffer.from(actual), Buffer.from(hash));
 }

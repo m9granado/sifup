@@ -1,5 +1,6 @@
 "use client";
 
+import { usePermission } from "./AuthMode";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -18,10 +19,11 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState("");
   const router = useRouter();
+  const canMatches = usePermission("matches");
 
   if (!match) return <PageTitle title="Partido no encontrado" description="No existe en la base de datos." />;
   const currentMatch = match;
-  const isLocked = currentMatch.status === "roster_locked";
+  const canAssign = canMatches && currentMatch.status === "roster_locked";
 
   const standings = buildStandingsMap(data);
 
@@ -71,14 +73,14 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
               <Link href={`/matches/${currentMatch.id}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-(--border) bg-white/[0.06] px-3 text-sm font-semibold text-white transition hover:bg-white/[0.12]">
                 Volver al partido
               </Link>
-              <Button onClick={saveRoyalRoster} disabled={isPending || !isLocked}>
+              <Button onClick={saveRoyalRoster} disabled={isPending || !canAssign}>
                 <Save size={16} />
                 Guardar equipos
               </Button>
             </div>
           }
         />
-        {!isLocked ? (
+        {canMatches && !canAssign ? (
           <div className="mb-4 flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm font-bold text-amber-400">
             <Shield size={18} />
             <span>La asignación de equipos está bloqueada. Debes cerrar la lista de jugadores primero desde la vista del partido.</span>
@@ -87,7 +89,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
         {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--border) bg-white/[0.04] px-3 py-2">
           <p className="text-xs font-bold text-(--muted)">{unassignedRows.length > 0 ? `${unassignedRows.length} jugador(es) sin equipo` : "Todos los confirmados tienen equipo"}</p>
-          <Button variant="secondary" onClick={rebalanceRoyalTeams} disabled={isPending || !isLocked} className="h-8 px-2.5 text-xs">
+          <Button variant="secondary" onClick={rebalanceRoyalTeams} disabled={isPending || !canAssign} className="h-8 px-2.5 text-xs">
             <Sparkles size={14} />
             Autoasignar por Ranking
           </Button>
@@ -106,9 +108,9 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
                     </span>
                     <select
                       value=""
-                      disabled={!isLocked}
+                      disabled={!canAssign}
                       onChange={(event) => assignRoyalTeam(row.id, event.target.value)}
-                      className={`rounded border border-white/10 bg-black/30 px-1 py-0.5 text-xs font-bold text-white outline-none ${!isLocked ? "opacity-50 cursor-not-allowed" : ""}`}
+                      className={`rounded border border-white/10 bg-black/30 px-1 py-0.5 text-xs font-bold text-white outline-none ${!canAssign ? "opacity-50 cursor-not-allowed" : ""}`}
                     >
                       <option value="" disabled>Asignar a...</option>
                       {matchTeams.map((team) => (
@@ -121,7 +123,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             </ul>
           </Card>
         ) : null}
-        <RoyalTeamRoster teams={matchTeams} rows={rows} players={data.players} standings={standings} isAdmin={isLocked} onRenameTeam={renameRoyalTeam} onAssignTeam={assignRoyalTeam} />
+        <RoyalTeamRoster teams={matchTeams} rows={rows} players={data.players} standings={standings} isAdmin={canAssign} onRenameTeam={renameRoyalTeam} onAssignTeam={assignRoyalTeam} />
       </>
     );
   }
@@ -202,7 +204,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             <Link href={`/matches/${currentMatch.id}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-(--border) bg-white/[0.06] px-3 text-sm font-semibold text-white transition hover:bg-white/[0.12]">
               Volver al partido
             </Link>
-            <Button onClick={save} disabled={isPending || !isLocked}>
+            <Button onClick={save} disabled={isPending || !canAssign}>
               <Save size={16} />
               Guardar y cerrar lista
             </Button>
@@ -210,7 +212,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
         }
       />
 
-      {!isLocked ? (
+      {canMatches && !canAssign ? (
         <div className="mb-4 flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm font-bold text-amber-400">
           <Shield size={18} />
           <span>La asignación de equipos está bloqueada. Debes cerrar la lista de jugadores primero desde la vista del partido.</span>
@@ -224,7 +226,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
           <p className={`text-xs font-bold ${pointsDifference === 0 ? "text-(--green)" : "text-(--muted)"}`}>
             {pointsDifference === 0 ? "Equipos equilibrados" : `Diferencia: ${pointsDifference} pts`} · {teamRows.length}/{squadTarget} para jugar
           </p>
-          <Button variant="secondary" onClick={resetBalancedTeams} disabled={isPending || !isLocked} className="h-8 px-2.5 text-xs">
+          <Button variant="secondary" onClick={resetBalancedTeams} disabled={isPending || !canAssign} className="h-8 px-2.5 text-xs">
             <Sparkles size={14} />
             Equilibrar por Ranking
           </Button>
@@ -243,7 +245,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             </div>
             <div className="space-y-1.5">
               {sortedTeamA.map((row) => (
-                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={data.players} standings={standings} disabled={!isLocked} />
+                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={data.players} standings={standings} disabled={!canAssign} />
               ))}
               {teamA.length === 0 ? <p className="text-sm text-(--muted) italic">Sin jugadores asignados</p> : null}
             </div>
@@ -256,7 +258,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             </div>
             <div className="space-y-1.5">
               {sortedTeamB.map((row) => (
-                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={data.players} standings={standings} disabled={!isLocked} />
+                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={data.players} standings={standings} disabled={!canAssign} />
               ))}
               {teamB.length === 0 ? <p className="text-sm text-(--muted) italic">Sin jugadores asignados</p> : null}
             </div>
@@ -269,7 +271,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             </div>
             <div className="space-y-1.5">
               {sortedUnassigned.map((row) => (
-                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={data.players} standings={standings} disabled={!isLocked} />
+                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={data.players} standings={standings} disabled={!canAssign} />
               ))}
               {unassigned.length === 0 ? <p className="rounded-md border border-(--green)/25 bg-(--green)/10 px-3 py-2 text-sm font-semibold text-(--green)">Todos los jugadores están asignados.</p> : null}
             </div>
