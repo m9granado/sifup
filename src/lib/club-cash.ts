@@ -28,6 +28,7 @@ export function monthlyFunds(data: SifupData, month: string, cutoff: string) {
   const cash = clubCashSnapshot(data, cutoff);
   const receipts = [...cash.dated, ...cash.undated].filter(item => item.amount > 0 && item.month === month);
   // ponytail: expenses have no attribution month; use payment month and disclose the limit in UI.
+  // Upgrade to an explicit attribution_month column if non-court multi-month prepayments or reconciled opening balances are added.
   const expenses = cash.dated.filter(item => item.kind === "expense" && item.date?.startsWith(month));
   const received = receipts.reduce((sum, item) => sum + item.amount, 0);
   const disbursed = Math.abs(expenses.reduce((sum, item) => sum + item.amount, 0));

@@ -37,10 +37,13 @@ vm.runInThisContext(`(function(require,module,exports){${compiled}\n})`, { filen
 }, repositoryModule, repositoryModule.exports);
 const repo = repositoryModule.exports;
 
-for (const day of ['06', '13', '20', '27']) {
+for (const day of ['20', '06', '27', '13']) {
   await db.query(`insert into matches (id, match_date, match_time, location, status, court_cost, court_prepaid, month_key)
     values ($1, $2, '21:00', 'Synthetic court', 'confirmed', 35000, true, '2026-10')`, [`match-2026-10-${day}`, `2026-10-${day}`]);
 }
+assert.deepEqual(await repo.getMatchShortList(), ['06', '13', '20', '27'].map(day => ({
+  id: `match-2026-10-${day}`, date: `2026-10-${day}`,
+})));
 await db.exec(`insert into club_expenses (id, expense_date, label, amount, category) values ('test-expense', '2026-10-01', 'Synthetic four courts', 140000, 'court');
   insert into players (id, name, payment_plan, skill_level) values ('guest', 'Synthetic guest', 'perMatch', 3);
   insert into match_players (id, match_id, player_id, name, attendance_status, payment_status, amount_due, amount_paid, team)
@@ -105,7 +108,7 @@ function loadTs(relative, resolve) {
 }
 const service = loadTs('src/lib/court-payment-service.ts', (name) => {
   if (name === 'server-only') return {};
-  if (name === 'next/cache') return { revalidatePath() {} };
+  if (name === './sifup-service') return { revalidateSifupViews() {} };
   if (name === './repository') return repo;
   return require(path.resolve(root, 'src/lib', name));
 });
@@ -130,6 +133,7 @@ for (const permission of ['payments', 'matches']) {
   await assert.rejects(actions.linkCourtPaymentAction({ ...input, dryRun: false }), /permission denied/);
 }
 const route = loadTs('src/app/mcp/route.ts', (name) => {
+  if (name === '@/lib/roster-order') return {};
   if (name === '@/lib/auth') return { authorizeMcp: req => req.headers.get('authorization') === 'Bearer offline-court-test-only' };
   if (name === '@/lib/court-payment-service') return service;
   if (name === '@/lib/sifup-service') return new Proxy({}, { get: () => async () => ({}) });

@@ -35,7 +35,7 @@ Use `npm run dev:safe` on Windows when working locally. It starts Next.js throug
 Copy `.env.example` to `.env.local` and set:
 
 For an empty database only, set `SIFUP_ADMIN_EMAIL` and `SIFUP_ADMIN_PASSWORD` locally for `npm run db:admin`, then remove both. The web app uses only active accounts in `app_users`. Never run `db:seed` or `db:setup` on a live database. They replace club data and unlink players from accounts.
-- `SESSION_SECRET`: secret used to sign the session cookie.
+- `SESSION_SECRET`: secret used to sign the session cookie. Web sessions expire 30 days after sign-in. The server checks account status on each request.
 - `DATABASE_URL`: Supabase/Postgres connection string used by the server data repository.
 
 Without `SESSION_SECRET`, local development falls back to a dev-only default, but production should always set it explicitly. Without `DATABASE_URL`, public pages fall back to the bundled seed data so builds still work, but admin mutations require a real database.

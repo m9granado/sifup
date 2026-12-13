@@ -151,6 +151,17 @@ type ClubExpenseRow = {
   updated_at: Date | string;
 };
 
+export async function getMatchShortList(): Promise<Pick<Match, "id" | "date">[]> {
+  if (!hasDatabaseUrl()) {
+    return [...seedData.matches]
+      .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id.localeCompare(b.id))
+      .map(({ id, date }) => ({ id, date }));
+  }
+  const rows = await getSql()<Pick<MatchRow, "id" | "match_date">[]>`
+    select id, match_date from matches order by match_date, match_time, id`;
+  return rows.map(({ id, match_date }) => ({ id, date: dateOnly(match_date) }));
+}
+
 export async function getSifupData(client?: ReturnType<typeof getSql> | TransactionSql): Promise<SifupData> {
   if (!hasDatabaseUrl()) return seedData;
 

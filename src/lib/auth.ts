@@ -1,41 +1,15 @@
 import "server-only";
 
-import { createHmac, timingSafeEqual } from "crypto";
 import { can, type Permission, type SessionUser } from "@/lib/permissions";
-import { unpackToken } from "@/lib/oauth";
+import { packToken, unpackToken } from "@/lib/oauth";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getSql, hasDatabaseUrl } from "@/lib/db";
 import { validPassword } from "@/lib/password";
-import { resolveSessionSecret } from "@/lib/session-secret";
 
 const COOKIE_NAME = "sifup_session";
-function getSecret() {
-  return resolveSessionSecret(process.env.SESSION_SECRET, process.env.NODE_ENV);
-}
-
-function sign(value: string) {
-  return createHmac("sha256", getSecret()).update(value).digest("hex");
-}
-
-function encodeSession(value: string) {
-  return `${value}.${sign(value)}`;
-}
-
-function verifySession(token?: string): string | null {
-  if (!token) return null;
-  const [value, signature] = token.split(".");
-  if (!value || !signature) return null;
-  const expected = sign(value);
-  const actualBuffer = Buffer.from(signature);
-  const expectedBuffer = Buffer.from(expected);
-  return (
-    actualBuffer.length === expectedBuffer.length &&
-    timingSafeEqual(actualBuffer, expectedBuffer) &&
-    value
-  ) ? value : null;
-}
+const SESSION_SECONDS = 30 * 24 * 60 * 60;
 
 async function findUser(id: string): Promise<SessionUser | null> {
   if (!hasDatabaseUrl()) return null;
@@ -50,8 +24,8 @@ async function findUser(id: string): Promise<SessionUser | null> {
 
 export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const cookieStore = await cookies();
-  const id = verifySession(cookieStore.get(COOKIE_NAME)?.value);
-  return id ? findUser(id) : null;
+  const session = unpackToken<{ userId: string; exp: number }>(cookieStore.get(COOKIE_NAME)?.value, "session");
+  return session?.userId && Number.isFinite(session.exp) ? findUser(session.userId) : null;
 });
 
 export async function isAuthenticated() { return Boolean(await getCurrentUser()); }
@@ -99,12 +73,13 @@ export async function requirePermission(permission: Permission) {
 
 export async function createSession(userId: string) {
   const cookieStore = await cookies();
-  cookieStore.set(COOKIE_NAME, encodeSession(userId), {
+  const exp = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
+  cookieStore.set(COOKIE_NAME, packToken({ userId, exp }, "session"), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 12,
+    maxAge: SESSION_SECONDS,
   });
 }
 

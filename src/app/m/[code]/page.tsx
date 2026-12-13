@@ -1,9 +1,8 @@
 import { notFound, redirect } from "next/navigation";
-import { getSifupData } from "@/lib/repository";
-import type { Match } from "@/lib/types";
+import { getMatchShortList } from "@/lib/repository";
 
-function dateCodes(match: Match) {
-  const [month, day] = match.date.slice(5).split("-");
+function dateCodes(date: string) {
+  const [month, day] = date.slice(5).split("-");
   return [
     `${month}${day}`,
     `${Number(month)}${day}`,
@@ -13,10 +12,11 @@ function dateCodes(match: Match) {
 
 export default async function Page({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
-  const data = await getSifupData();
-  const sorted = [...data.matches].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  const sorted = await getMatchShortList();
   const numericIndex = Number(code);
-  const match = sorted.find((item) => dateCodes(item).includes(code)) ?? (Number.isInteger(numericIndex) && numericIndex > 0 ? sorted[numericIndex - 1] : undefined);
+  const match =
+    sorted.find((item) => dateCodes(item.date).includes(code)) ??
+    (Number.isInteger(numericIndex) && numericIndex > 0 ? sorted[numericIndex - 1] : undefined);
 
   if (!match) notFound();
   redirect(`/matches/${match.id}`);

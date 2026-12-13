@@ -28,11 +28,11 @@ values
   ('player-galleta', 'Galleta', 'Galleta', '', 'perMatch', 3, true),
   ('player-felipe-arquero', 'Felipe arquero', 'Felipe', '', 'perMatch', 4, true);
 
-insert into matches (id, match_date, match_time, location, status, total_cost, week_label, month_key, court_cost, court_prepaid, notes)
+insert into matches (match_format, squad_target, id, match_date, match_time, location, status, total_cost, week_label, month_key, court_cost, court_prepaid, notes)
 values
-  ('match-2026-06-30', '2026-06-30', '21:00', 'Club Sordos, Av. Jose Pedro Alessandri 1251, Nunoa', 'confirmed', 35000, '3a sem Jun', '2026-06', 35000, true, 'Tercer partido. Cancha ya pagada dentro del paquete de 5 canchas.'),
-  ('match-2026-06-23', '2026-06-23', '21:00', 'Club Sordos, Av. Jose Pedro Alessandri 1251, Nunoa', 'played', 35000, '2a sem Jun', '2026-06', 35000, true, 'Futbolito martes 23 junio. Segundo partido registrado.'),
-  ('match-2026-06-09', '2026-06-09', '21:00', 'Cancha de los Sordos', 'played', 35000, '1a sem Jun', '2026-06', 35000, true, 'Martes 09/06. 3.000 por persona. Primer partido registrado.');
+  ('clasico', 12, 'match-2026-06-30', '2026-06-30', '21:00', 'Club Sordos, Av. Jose Pedro Alessandri 1251, Nunoa', 'confirmed', 35000, '3a sem Jun', '2026-06', 35000, true, 'Tercer partido. Cancha ya pagada dentro del paquete de 5 canchas.'),
+  ('clasico', 12, 'match-2026-06-23', '2026-06-23', '21:00', 'Club Sordos, Av. Jose Pedro Alessandri 1251, Nunoa', 'played', 35000, '2a sem Jun', '2026-06', 35000, true, 'Futbolito martes 23 junio. Segundo partido registrado.'),
+  ('clasico', 12, 'match-2026-06-09', '2026-06-09', '21:00', 'Cancha de los Sordos', 'played', 35000, '1a sem Jun', '2026-06', 35000, true, 'Martes 09/06. 3.000 por persona. Primer partido registrado.');
 
 insert into match_players (id, match_id, player_id, name, attendance_status, payment_status, amount_due, amount_paid, note, whatsapp_order, team)
 values
