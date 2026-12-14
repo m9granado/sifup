@@ -166,10 +166,11 @@ test('comparison uses actual sides, strongest first, with gaps for missing rival
   const html = renderToStaticMarkup(HandicapComparison({ teams, players, standings }));
   assert.match(html, /href="\/players\/player-0"/);
   assert.doesNotMatch(html, /Editar ficha de/);
-  const editable = renderToStaticMarkup(HandicapComparison({ teams, players, standings, onEditPlayer() {} }));
+  const editable = renderToStaticMarkup(HandicapComparison({ teams, players, standings, showDuels: true, onEditPlayer() {} }));
   assert.match(editable, /Editar ficha de Jugador 1.*<\/button><details><summary[^>]*Cálculo de Jugador 1/);
-  assert.match(html, /Jugador 1 del duelo/);
-  assert.match(html, /Jugador 2 del duelo/);
+  assert.doesNotMatch(html, /Jugador 1 del duelo/);
+  assert.match(editable, /Jugador 1 del duelo/);
+  assert.match(editable, /Jugador 2 del duelo/);
   assert.match(html, /3,5 de 5 estrellas/);
   assert.match(html, /Defensa.*Jugador 2.*Jugador 3.*Jugador 1.*Sin rival/);
   assert.doesNotMatch(html, /Jugador 4/);

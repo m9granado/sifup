@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { COURT_COST, DEFAULT_MATCH_FORMAT, MONTHLY_AMOUNT, PER_MATCH_AMOUNT, PUBLIC_BASE_URL, TEAM_NAME, squadTargetFor } from "./sifup-constants";
 import { currentMonthKey, isValidIsoDate, isValidMonthKey, monthKey, weekLabel } from "./sifup-date";
 import { cleanPlayerName, parseWhatsAppList } from "./parser";
-import { applyRosterChange as dbApplyRosterChange, correctPaymentReceipt, getSifupData, saveMatch, saveMatchPlayers, saveMatchWithPlayers, saveMonthlyPayment, savePlayer, mergePlayers as dbMergePlayers } from "./repository";
+import { readBalanceRules, applyRosterChange as dbApplyRosterChange, correctPaymentReceipt, getSifupData, saveMatch, saveMatchPlayers, saveMatchWithPlayers, saveMonthlyPayment, savePlayer, mergePlayers as dbMergePlayers } from "./repository";
 import { isPlayerMonthlyForMonth, newId, newMatchId, newPlayerId, nextMatch, normalizeName, planRosterChange, playerMonthlyContext, sortByWhatsappOrder, summarizeMatch } from "./store";
 import { finalResultMessage, matchSummaryMessage, pendingPaymentsMessage, standingsMessage, teamsMessage } from "./whatsapp";
 import { buildRankedTeamRows, buildStandings, buildStandingsMap, calculateRankingRecord } from "./standings";
@@ -1147,7 +1147,8 @@ export async function generateBalancedTeams(input: { matchId?: string; date?: st
   const standings = buildStandingsMap(data, match);
   const rows = data.matchPlayers.filter((row) => row.matchId === match.id);
   const teamAssignment = new Map<string, Team>();
-  buildRankedTeamRows(rows, data.players, standings).forEach((item) => {
+  const rules = await readBalanceRules(false);
+  buildRankedTeamRows(rows, data.players, standings, rules).forEach((item) => {
     teamAssignment.set(item.row.id, item.suggestedTeam);
   });
 

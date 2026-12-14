@@ -212,12 +212,26 @@ test("acciones propagan capacidad de pagos y no devuelven datos financieros a ma
   assert.equal(writes[3][3], true);
 });
 
+test("solo admin puede leer o modificar reglas privadas incluso con permisos de gestión", async () => {
+  let role = "member";
+  const actions = loadCloseModule("../app/team-rules.ts", {
+    "@/lib/auth": { getCurrentUser: async () => ({ role, permissions: ["matches", "players"] }) },
+    "@/lib/repository": { readBalanceRules: async () => [{ kind: "impact" }] },
+  }) as typeof import("../app/team-rules");
+  assert.equal(await actions.adminTeamRules(), null);
+  await assert.rejects(actions.changeTeamRule({ kind: "impact", a: "a", b: "a", value: 2 }), /Acceso restringido/);
+  role = "admin";
+  assert.equal((await actions.adminTeamRules())?.length, 1);
+});
+
 test("persistencia mock selectiva preserva finanzas, rechaza borrado y aplica defaults fiables", async () => {
   const calls: { sql: string; values: unknown[] }[] = [];
+  let conflict = false;
   const previous = { id: "r", player_id: "p", payment_status: "paid", amount_due: 5000, amount_paid: 3000, paid_at: "receipt", paid_date: "2026-01-01" };
   const query = async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const sql = strings.join("?").replace(/\s+/g, " ");
     calls.push({ sql, values });
+    if (sql.includes("from private_team_rules")) return conflict ? [{}] : [];
     if (sql.includes("from club_finances")) return [{ court_cost: 42000 }];
     if (sql.includes("from match_players where match_id") && sql.includes("for update")) return [previous];
     if (sql.includes("as monthly")) return [{ monthly: false }];
@@ -243,6 +257,8 @@ test("persistencia mock selectiva preserva finanzas, rechaza borrado y aplica de
   calls.length = 0;
   await repository.saveMatchPlayers("m", [existing], undefined, true);
   assert.ok(calls.some(c => c.sql.includes("delete from match_players where match_id")));
+  conflict = true;
+  await assert.rejects(repository.saveMatchPlayers("m", [existing], undefined, true), /Solicita una revisión/);
   const financialInsert = calls.find(c => c.sql.includes("insert into match_players"))!;
   assert.ok(financialInsert.values.includes(999));
 });

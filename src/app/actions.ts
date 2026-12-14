@@ -14,6 +14,8 @@ import {
   saveMatchPlayers,
   saveMatchTeams,
   saveMatchWithPlayers,
+  readBalanceRules,
+  getSifupData,
   saveMonthlyPayment,
   savePlayer,
   savePosition,
@@ -24,6 +26,7 @@ import {
   mergePlayers as repositoryMergePlayers,
 } from "@/lib/repository";
 import { revalidateSifupViews, setMonthlyRoster, updateMatch, type UpdateMatchInput } from "@/lib/sifup-service";
+import { applyBalancedTeams, applyBalancedRoyalTeams, buildStandingsMap } from "@/lib/standings";
 import { linkCourtPayment } from "@/lib/court-payment-service";
 import type { CourtPaymentInput } from "@/lib/court-payments";
 import type { RosterCloseChoice } from "@/lib/store";
@@ -43,10 +46,19 @@ export async function logoutAction() {
   redirect("/login");
 }
 
-export async function saveMatchAction(match: Match, rows: MatchPlayer[], teams?: MatchTeam[]) {
-  await requirePermission("matches");
+export async function saveMatchAction(match: Match, rows: MatchPlayer[], teams?: MatchTeam[], autoAssign = false) {
+  const user = await requirePermission("matches");
+  const rules = autoAssign && rows.length ? await readBalanceRules(user.role !== "admin") : [];
+  if (rules.length) {
+    const data = await getSifupData();
+    const standings = buildStandingsMap(data, match);
+    rows = teams?.length === 3
+      ? applyBalancedRoyalTeams(rows, data.players, standings, teams.map(t => t.id) as [string, string, string], rules)
+      : applyBalancedTeams(rows, data.players, standings, undefined, rules);
+  }
   await saveMatchWithPlayers(match, rows, teams, await hasPermission("payments"));
   revalidateSifupViews(match.id);
+  if (autoAssign) return rows;
 }
 
 export async function updateMatchAction(input: UpdateMatchInput) {

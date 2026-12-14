@@ -287,9 +287,9 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
       : undefined;
     startTransition(async () => {
       try {
-        await saveMatchAction(nextMatch, nextRows, nextTeams);
+        const assigned = await saveMatchAction(nextMatch, nextRows, nextTeams, true);
         commit({
-          ...replaceMatchPlayers(upsertMatch(data, nextMatch), matchId, nextRows),
+          ...replaceMatchPlayers(upsertMatch(data, nextMatch), matchId, assigned ?? nextRows),
           matchTeams: nextTeams ? [...data.matchTeams, ...nextTeams] : data.matchTeams,
         });
         router.push(`/matches/${matchId}`);

@@ -2250,12 +2250,12 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
           updatedAt: now,
         }))
       : [];
-    const nextRows = switchingToRoyal
+    const proposed = switchingToRoyal
       ? applyBalancedRoyalTeams(rows, data.players, standings, newTeams.map((team) => team.id) as [string, string, string])
       : rows;
     startTransition(async () => {
       try {
-        await saveMatchAction(nextMatch, nextRows, switchingToRoyal ? newTeams : undefined);
+        const nextRows = await saveMatchAction(nextMatch, proposed, switchingToRoyal ? newTeams : undefined, switchingToRoyal) ?? proposed;
         commit({
           ...replaceMatchPlayers(upsertMatch(data, nextMatch), currentMatch.id, nextRows),
           matchTeams: switchingToRoyal ? [...data.matchTeams, ...newTeams] : data.matchTeams,

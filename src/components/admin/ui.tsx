@@ -318,7 +318,8 @@ function DuelPicker({ options }: { options: { row: MatchPlayer; role: string; va
   );
 }
 
-export function HandicapComparison({ teams, players, standings, onEditPlayer, canAssign, unassigned = [] }: {
+export function HandicapComparison({ teams, players, standings, onEditPlayer, canAssign, showDuels, unassigned = [] }: {
+  showDuels: boolean;
   canAssign: boolean;
   unassigned?: MatchPlayer[];
   onEditPlayer?: (playerId: string) => void;
@@ -383,7 +384,7 @@ export function HandicapComparison({ teams, players, standings, onEditPlayer, ca
           </div>
         ))}
       </div>
-      <DuelPicker options={sides.flat()} />
+      {showDuels && <DuelPicker options={sides.flat()} />}
       {[...playingRoles, "Todas", "Sin definir"].map(role => {
         const groups = sides.map(side => side.filter(item => item.role === role));
         const count = Math.max(...groups.map(group => group.length));

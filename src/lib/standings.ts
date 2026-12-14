@@ -3,6 +3,7 @@ import { matchRowBelongsToPlayer, playerForMatchRow, whatsappOrderFor } from "./
 import type { Match, MatchPlayer, MatchResult, MatchTeam, Player, SifupData, Team } from "./types";
 
 import { positions, type Position } from "./types";
+import { balancePrivately, type TeamRule } from "./private-balance";
 
 export const playingRoles = positions.filter(p => p !== "Todas");
 
@@ -279,6 +280,7 @@ function rankByPosition<T extends TeamAssignableRow, S extends NonNullable<Ranke
   players: Player[],
   standings: Map<string, S>,
   size: 2 | 3,
+  rules?: TeamRule[],
 ) {
   const mapped = rows
     .map((row, index) => {
@@ -355,7 +357,7 @@ function rankByPosition<T extends TeamAssignableRow, S extends NonNullable<Ranke
     return { ...item, displayRole: rolesFor(item.player).length ? item.position : "Sin definir", teamIndex, duel: Math.floor(index / size) };
   });
   if (shortKeeperGroup) ranked.unshift(...ranked.splice(paired.length));
-  return ranked;
+  return rules?.length ? balancePrivately(ranked, size, rules) : ranked;
 }
 
 export function playersForLineup(rows: MatchPlayer[], players: Player[], standings: Map<string, PlayerStanding>, size: 2 | 3) {
@@ -371,8 +373,9 @@ export function buildRankedTeamRows<T extends TeamAssignableRow>(
   rows: T[],
   players: Player[],
   standings: Map<string, NonNullable<RankedTeamRow<T>["standing"]>>,
+  rules?: TeamRule[],
 ): RankedTeamRow<T>[] {
-  return rankByPosition(rows, players, standings, 2).map(({ teamIndex, ...item }) => ({
+  return rankByPosition(rows, players, standings, 2, rules).map(({ teamIndex, ...item }) => ({
     ...item, suggestedTeam: teamIndex === 0 ? "A" : "B",
   }));
 }
@@ -382,9 +385,10 @@ export function applyBalancedTeams<T extends TeamAssignableRow>(
   players: Player[],
   standings: Map<string, Pick<PlayerStanding, "rank" | "points" | "played" | "wins" | "draws" | "losses">>,
   playableRowIds?: Set<string>,
+  rules?: TeamRule[],
 ): T[] {
   const assignments = new Map<number, Team>();
-  buildRankedTeamRows(rows, players, standings).forEach((item) => {
+  buildRankedTeamRows(rows, players, standings, rules).forEach((item) => {
     assignments.set(item.index, item.suggestedTeam);
   });
   return rows.map((row, index) => ({
@@ -428,8 +432,9 @@ export function buildRankedRoyalTeamRows<T extends RoyalAssignableRow>(
   rows: T[],
   players: Player[],
   standings: Map<string, PlayerStanding>,
+  rules?: TeamRule[],
 ): RankedRoyalTeamRow<T>[] {
-  return rankByPosition(rows, players, standings, 3).map(({ teamIndex, ...item }) => ({
+  return rankByPosition(rows, players, standings, 3, rules).map(({ teamIndex, ...item }) => ({
     ...item, suggestedTeamIndex: teamIndex as 0 | 1 | 2,
   }));
 }
@@ -439,9 +444,10 @@ export function applyBalancedRoyalTeams<T extends RoyalAssignableRow>(
   players: Player[],
   standings: Map<string, PlayerStanding>,
   teamIds: [string, string, string],
+  rules?: TeamRule[],
 ): T[] {
   const assignments = new Map<number, string>();
-  buildRankedRoyalTeamRows(rows, players, standings).forEach((item) => {
+  buildRankedRoyalTeamRows(rows, players, standings, rules).forEach((item) => {
     assignments.set(item.index, teamIds[item.suggestedTeamIndex]);
   });
   return rows.map((row, index) => ({

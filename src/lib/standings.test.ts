@@ -3,6 +3,36 @@ import test from "node:test";
 import type { Player, SifupData } from "./types";
 import { buildStandingsMap, handicapFor, calculatePlayerRecord, calculateRankingRecord, calculateRoyalRecord, pointsForMatchRow, rankingMatches } from "./standings";
 
+import { canonicalRule, privateAdjustment, roleRatings, balancePrivately, type TeamRule } from "./private-balance";
+
+test("el impacto se suma a un duelo solo en su posición, independiente del orden", () => {
+  const duel = canonicalRule({ kind: "Delantero", a: "b", b: "a", value: -1 });
+  assert.deepEqual(duel, { kind: "Delantero", a: "a", b: "b", value: 1 });
+  const rules: TeamRule[] = [duel, { kind: "impact", a: "a", b: "a", value: 1 }];
+  assert.equal(privateAdjustment(rules, roleRatings(rules, "Defensa"), "a"), 1);
+  const ratings = roleRatings(rules, "Delantero");
+  assert.ok(privateAdjustment(rules, ratings, "a") > 1);
+  assert.ok(privateAdjustment(rules, ratings, "b") < 0);
+});
+
+test("el reparto privado separa parejas, respeta arqueros y bloquea combinaciones imposibles", () => {
+  const rows = Array.from("abcdef", (id, i) => ({
+    player: { id }, position: i < 2 ? "Arquero" as const : "Defensa" as const, handicap: 3, teamIndex: 0,
+  }));
+  const apart = (a: string, b: string): TeamRule => ({ kind: "apart", a, b, value: 1 });
+  for (const size of [2, 3] as const) {
+    const sides = balancePrivately(rows, size, [apart("a", "c")]).map(row => row.teamIndex);
+    assert.notEqual(sides[0], sides[2]);
+    assert.notEqual(sides[0], sides[1]);
+    for (let i = 0; i < size; i++) assert.equal(sides.filter(s => s === i).length, 6 / size);
+  }
+  assert.throws(() => balancePrivately(rows, 2, [apart("a","b"), apart("a","c"), apart("b","c")]), /reparto válido/);
+  assert.equal(balancePrivately(rows, 2, []), rows);
+  const adjusted = balancePrivately(rows, 2, [{ kind: "impact", a: "a", b: "a", value: 2 }]);
+  assert.notEqual(adjusted[0].teamIndex, adjusted[2].teamIndex);
+  assert.equal(adjusted[0].handicap, 3);
+});
+
 test("calculatePlayerRecord applies 4/2/1 to wins, draws and losses", () => {
   const appearances = [
     { matchId: "win", team: "A" as const },

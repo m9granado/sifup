@@ -1,5 +1,7 @@
 "use client";
 
+import { PrivateBalancePanel } from "./PrivateBalancePanel";
+import type { TeamRule } from "@/lib/private-balance";
 import { usePermission } from "./AuthMode";
 import Link from "next/link";
 import { useState, useTransition } from "react";
@@ -12,7 +14,8 @@ import { playersForLineup, teamHandicap, comparePositions, handicapFor, lineupRo
 import { syncSavedPlayer, playerForMatchRow, sortByWhatsappOrder, whatsappOrderFor } from "@/lib/store";
 import type { AttendanceStatus, MatchPlayer, MatchTeam, Player, Team } from "@/lib/types";
 
-export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps) {
+export function TeamsPage({ id, initialData, initialRules }: { id: string; initialRules: TeamRule[] | null } & InitialDataProps) {
+  const [rules, setRules] = useState(initialRules);
   const { data, commit } = useSifupData(initialData);
   const match = data.matches.find((item) => item.id === id);
   const [rows, setRows] = useState(() => data.matchPlayers.filter((row) => row.matchId === id));
@@ -31,6 +34,35 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
 
   const standings = buildStandingsMap(data, currentMatch);
   const lineup = playersForLineup(rows, data.players, standings, currentMatch.matchFormat === "rey_de_la_cancha" ? 3 : 2);
+
+  const assigned = new Map<string, string>();
+  const present = new Set<string>();
+  for (const row of rows) {
+    if (row.attendanceStatus !== "confirmed") continue;
+    const player = playerForMatchRow(row, data.players);
+    if (!player) continue;
+    present.add(player.id);
+    const side = match.matchFormat === "rey_de_la_cancha" ? row.teamId : row.team;
+    if (side && side !== "none") assigned.set(player.id, side);
+  }
+  const conflict = rules?.find(r => r.kind === "apart" && assigned.has(r.a) && assigned.get(r.a) === assigned.get(r.b));
+  const privatePanel = rules && (
+    <>
+      <PrivateBalancePanel players={data.players} present={present} standings={standings} rules={rules} onChange={setRules} />
+      {conflict && <p role="alert" className="my-3 rounded-md bg-amber-400/10 p-3 text-sm text-amber-300">
+        Solo administradores · Separa a {data.players.find(p => p.id === conflict.a)?.name} y {data.players.find(p => p.id === conflict.b)?.name} antes de guardar.
+      </p>}
+    </>
+  );
+
+  function rebalance(generate: () => MatchPlayer[]) {
+    setError("");
+    try {
+      setRows(generate());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo equilibrar el plantel.");
+    }
+  }
 
   // Edit the saved profile, not the temporary position chosen for this lineup.
   const editing = data.players.find(player => player.id === editingId);
@@ -110,7 +142,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
     function rebalanceRoyalTeams() {
       if (matchTeams.length !== 3) return;
       const teamIds = matchTeams.map((team) => team.id) as [string, string, string];
-      setRows((current) => applyBalancedRoyalTeams(current, data.players, standings, teamIds));
+      rebalance(() => applyBalancedRoyalTeams(rows, data.players, standings, teamIds, rules ?? undefined));
     }
 
     const unassignedRows = rows.filter((row) => row.attendanceStatus === "confirmed" && !matchTeams.some((team) => team.id === row.teamId)).sort(compareRows);
@@ -138,7 +170,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
               <Link href={`/matches/${currentMatch.id}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-(--border) bg-white/[0.06] px-3 text-sm font-semibold text-white transition hover:bg-white/[0.12]">
                 Volver al partido
               </Link>
-              <Button onClick={saveRoyalRoster} disabled={isPending || !canAssign}>
+              <Button onClick={saveRoyalRoster} disabled={isPending || !canAssign || !!conflict}>
                 <Save size={16} />
                 Guardar equipos
               </Button>
@@ -160,8 +192,9 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             Autoasignar por posición
           </Button>
         </div>
+        {privatePanel}
         {playerEditor}
-        <HandicapComparison onEditPlayer={openPlayer} players={lineup} standings={standings}
+        <HandicapComparison showDuels={rules !== null} onEditPlayer={openPlayer} players={lineup} standings={standings}
           unassigned={unassignedRows} canAssign={canAssign && !isPending} teams={matchTeams.map(team => ({
           ...team, assign: rowId => assignRoyalTeam(rowId, team.id),
           rows: rows.filter(row => row.attendanceStatus === "confirmed" && row.teamId === team.id),
@@ -227,7 +260,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
   }
 
   function resetBalancedTeams() {
-    setRows((current) => applyBalancedTeams(current, data.players, standings, playableRowIds));
+    rebalance(() => applyBalancedTeams(rows, data.players, standings, playableRowIds, rules ?? undefined));
   }
 
   function save() {
@@ -258,7 +291,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             <Link href={`/matches/${currentMatch.id}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-(--border) bg-white/[0.06] px-3 text-sm font-semibold text-white transition hover:bg-white/[0.12]">
               Volver al partido
             </Link>
-            <Button onClick={save} disabled={isPending || !canAssign}>
+            <Button onClick={save} disabled={isPending || !canAssign || !!conflict}>
               <Save size={16} />
               Guardar y cerrar lista
             </Button>
@@ -288,17 +321,18 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
           </Button>
         </div>
 
+        {privatePanel}
         {playerEditor}
 
-        <HandicapComparison onEditPlayer={openPlayer} players={lineup} standings={standings}
+        <HandicapComparison showDuels={rules !== null} onEditPlayer={openPlayer} players={lineup} standings={standings}
           unassigned={sortedUnassigned} canAssign={canAssign && !isPending} teams={[
           { name: "Rojo", color: "red", rows: teamA, assign: rowId => handleTeamChange(rowId, "A") },
           { name: "Amarillo", color: "gold", rows: teamB, assign: rowId => handleTeamChange(rowId, "B") },
         ]} />
-        <details className="rounded-md border border-(--border) p-3">
+        {!rules?.length && <details className="rounded-md border border-(--border) p-3">
           <summary className="cursor-pointer text-sm font-semibold text-white">Revisar orden y reparto sugerido</summary>
           <div className="mt-3"><NewMatchTeamSuggestion rows={rows} players={data.players} standings={standings} /></div>
-        </details>
+        </details>}
 
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
           <Card className="space-y-2 border-t-2 border-t-(--red)/70 bg-(--red)/5 p-3">

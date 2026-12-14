@@ -25,6 +25,7 @@ function fixture() {
   const data = { matches: [match], players, matchPlayers: [], results: [], monthlyPayments: [{ id: 'monthly-fee', playerId: 'monthly', monthKey: '2026-10', paymentStatus: 'paid', expectedAmount: 20000, amountPaid: 20000 }] };
   const repository = {
     getSifupData: async () => structuredClone(data),
+    readBalanceRules: async () => [],
     savePlayer: async (player) => {
       const idx = data.players.findIndex((item) => item.id === player.id);
       if (idx >= 0) data.players[idx] = structuredClone(player);

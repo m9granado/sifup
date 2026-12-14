@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { positions } from "./types";
+import type { TeamRule } from "./private-balance";
 import type { TransactionSql } from "postgres";
 import { planCourtPayment, type CourtPaymentInput } from "./court-payments";
 import { planSchedule, planCourtExpense, type ScheduleEntry, type CourtExpenseInput } from "./court-operations";
@@ -418,6 +419,28 @@ async function saveNonFinancialMatchPlayers(tx: TransactionSql, matchId: string,
   }
 }
 
+export async function readBalanceRules(separationsOnly: boolean): Promise<TeamRule[]> {
+  if (!hasDatabaseUrl()) return [];
+  const sql = requireDatabase();
+  return sql<TeamRule[]>`select kind, a, b, value from private_team_rules
+    where not ${separationsOnly} or kind = 'apart' order by kind, a, b`;
+}
+
+// Validate the final state inside the roster transaction, including manual and MCP writes.
+async function checkTeamRules(tx: TransactionSql, matchId: string) {
+  const [conflict] = await tx`
+    select 1 from private_team_rules r
+    join match_players a on a.player_id = r.a and a.match_id = ${matchId}
+    join match_players b on b.player_id = r.b and b.match_id = a.match_id
+    join matches m on m.id = a.match_id
+    where r.kind = 'apart' and m.status not in ('played', 'suspended')
+      and a.attendance_status = 'confirmed' and b.attendance_status = 'confirmed'
+      and case when m.match_format = 'rey_de_la_cancha' then a.team_id = b.team_id
+               else a.team <> 'none' and a.team = b.team end
+    limit 1`;
+  if (conflict) throw new Error("No se pudo guardar esta distribución. Solicita una revisión al administrador.");
+}
+
 export async function saveMatchWithPlayers(match: Match, players: MatchPlayer[], teams?: MatchTeam[], canEditFinances = true) {
   const sql = requireDatabase();
   const now = new Date().toISOString();
@@ -457,7 +480,7 @@ export async function saveMatchWithPlayers(match: Match, players: MatchPlayer[],
     }
     if (!canEditFinances) {
       await saveNonFinancialMatchPlayers(tx, match.id, players, now);
-      return;
+      return checkTeamRules(tx, match.id);
     }
     const preserved = await preserveMatchReceipts(tx, match.id, players);
     await tx`delete from match_players where match_id = ${match.id}`;
@@ -467,6 +490,7 @@ export async function saveMatchWithPlayers(match: Match, players: MatchPlayer[],
                 values (${row.id}, ${row.matchId}, ${row.playerId ?? null}, ${row.name}, ${row.phone ?? ""}, ${row.attendanceStatus}, ${row.paymentStatus}, ${row.attendanceStatus === "out" ? 0 : row.amountDue ?? 0}, ${row.amountPaid ?? 0}, ${row.paidAt ?? null}, ${row.paidDate ?? null}, ${row.note ?? ""}, ${row.team ?? "none"}, ${row.teamId ?? null}, ${row.whatsappOrder ?? null}, ${row.goals ?? null}, ${row.createdAt ?? now}, ${row.updatedAt ?? now})
       `;
     }
+    await checkTeamRules(tx, match.id);
   });
 }
 
@@ -555,6 +579,7 @@ export async function saveMatchPlayers(matchId: string, players: MatchPlayer[], 
       `;
     }
     }
+    await checkTeamRules(tx, matchId);
     await tx`update matches set updated_at = ${now} where id = ${matchId}`;
     if (result) {
       await tx`
