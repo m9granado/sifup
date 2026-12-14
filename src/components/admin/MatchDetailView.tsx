@@ -5,13 +5,13 @@ import { useEffect, useId, useMemo, useRef, useState, useTransition } from "reac
 import { useRouter } from "next/navigation";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Cookie, MapPin, MessageCircle, Pencil, Plus, RotateCcw, Save, Search, Share, Shield, Trophy, UserMinus, UserPlus, Users, X } from "lucide-react";
 import { usePermission } from "./AuthMode";
-import { AdminOnlyNotice, Button, Card, CopyBlock, Input, Modal, NewMatchTeamSuggestion, PositionFields, PageTitle, PaymentBadge, RoyalTeamRoster, Stat, royalTeamRankingTotal, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
+import { HandicapStars, AdminOnlyNotice, Button, Card, CopyBlock, Input, Modal, NewMatchTeamSuggestion, PositionFields, PageTitle, PaymentBadge, RoyalTeamRoster, Stat, royalTeamRankingTotal, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
 import { clearMatchFinalStandingAction, closeMatchRosterAction, finishMatchGameAction, saveMatchAction, saveMatchDetailAction, savePlayerAction, savePositionAction, setMatchFinalStandingAction, startMatchGameAction, updateMatchAction, updateMatchGameScoreAction } from "@/app/actions";
 import { matchStatusLabels } from "@/lib/matches-overview";
 import { waitlistCapacityLabel } from "@/lib/match-detail-ux";
 import { monthKey, weekLabel } from "@/lib/sifup-date";
 import { LOSS_POINTS, MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_DEFAULT_COLORS, PER_MATCH_AMOUNT, ROYAL_GAME_TIME_LIMIT_MIN, ROYAL_GOAL_DIFF_TO_WIN, TEAM_NAME, WIN_POINTS, squadTargetFor } from "@/lib/sifup-constants";
-import { playersForLineup, rolesFor, roleLabel, comparePositions, handicapFor, positionFor, applyBalancedRoyalTeams, buildStandingsMap, rankingMatches, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
+import { playersForLineup, rolesFor, roleLabel, comparePositions, handicapFor, lineupRole, applyBalancedRoyalTeams, buildStandingsMap, rankingMatches, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
 import { adjacentMatches, findPlayerByAlias, formatCurrency, isMonthlyMatchRow, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, newId, newPlayerId, playerForMatchRow, replaceMatchPlayers, rosterCloseProposal, rosterWaitlistRows, sortByWhatsappOrder, sortRowsMonthlyFirst, summarizeMatch, upsertMatch, upsertPlayer, upsertResult, whatsappOrderFor, type RosterCloseChoice, type RosterCloseProposal, type RosterCloseResult } from "@/lib/store";
 import { downloadTeamsChallengeImage, type FormResult } from "@/lib/teams-image";
 import { matchSummaryMessage, royalTeamsMessage, teamsMessage } from "@/lib/whatsapp";
@@ -434,7 +434,7 @@ function UnifiedMatchRoster({
     return [...list].sort((left, right) => {
       const leftPlayer = playerForMatchRow(left, players);
       const rightPlayer = playerForMatchRow(right, players);
-      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer);
+      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer, standings);
       const leftStanding = standingForMatchRow(left, players, standings);
       const rightStanding = standingForMatchRow(right, players, standings);
 
@@ -468,7 +468,7 @@ function UnifiedMatchRoster({
     }
 
     return [...list].sort((left, right) => {
-      if (sort.key === "position") return comparePositions(left.player, right.player);
+      if (sort.key === "position") return comparePositions(left.player, right.player, standings);
       const value = (item: UnansweredPlayerItem) => {
         if (sort.key === "name") return item.player.name;
         if (sort.key === "team") return "";
@@ -486,7 +486,7 @@ function UnifiedMatchRoster({
       if (comparison !== 0) return sort.direction === "asc" ? comparison : -comparison;
       return right.priorityScore - left.priorityScore;
     });
-  }, [unansweredItems, sort, search]);
+  }, [unansweredItems, sort, search, standings]);
 
   const visibleUnanswered = useMemo(() => {
     const hasQuery = Boolean(search.trim());
@@ -513,7 +513,7 @@ function UnifiedMatchRoster({
     return [...list].sort((left, right) => {
       const leftPlayer = playerForMatchRow(left, players);
       const rightPlayer = playerForMatchRow(right, players);
-      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer);
+      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer, standings);
       const leftStanding = standingForMatchRow(left, players, standings);
       const rightStanding = standingForMatchRow(right, players, standings);
 
@@ -550,7 +550,7 @@ function UnifiedMatchRoster({
     return [...list].sort((left, right) => {
       const leftPlayer = playerForMatchRow(left, players);
       const rightPlayer = playerForMatchRow(right, players);
-      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer);
+      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer, standings);
       const leftStanding = standingForMatchRow(left, players, standings);
       const rightStanding = standingForMatchRow(right, players, standings);
 
@@ -971,11 +971,13 @@ function UnifiedMatchRoster({
 }
 
 function AddPlayerModal({
+  standings,
   candidates,
   onClose,
   onAddExisting,
   onCreateAndAdd,
 }: {
+  standings: Map<string, PlayerStanding>;
   candidates: Player[];
   onClose: () => void;
   onAddExisting: (player: Player) => void;
@@ -986,7 +988,7 @@ function AddPlayerModal({
   const [phone, setPhone] = useState("");
   const [role, setRole] = useState("");
   const normalizedQuery = query.trim().toLocaleLowerCase("es-CL");
-  const filteredCandidates = [...candidates].sort(comparePositions).filter((player) => (
+  const filteredCandidates = [...candidates].sort((a, b) => comparePositions(a, b, standings)).filter((player) => (
     (!role || roleLabel(player) === "Todas" || rolesFor(player).some(p => p === role)) &&
     (!normalizedQuery || `${player.name} ${player.nickname}`.toLocaleLowerCase("es-CL").includes(normalizedQuery))
   ));
@@ -1009,7 +1011,7 @@ function AddPlayerModal({
                 onClick={() => onAddExisting(player)}
                 className="flex w-full items-center justify-between rounded-md border border-(--border) px-3 py-2 text-left text-sm hover:bg-white/[0.04]"
               >
-                <span className="font-medium text-white">{player.name} · {roleLabel(player)} · H {handicapFor(player)}/5</span>
+                <span className="font-medium text-white">{player.name} · {roleLabel(player)} · <HandicapStars value={handicapFor(player, standings.get(player.id))} /></span>
                 <Plus size={16} className="text-(--muted)" />
               </button>
             ))}
@@ -1213,7 +1215,7 @@ function TeamsMatchupCard({ match, rows, data, standings }: { match: Match; rows
   const players = playersForLineup(rows, data.players, standings, 2);
   const [isExporting, setIsExporting] = useState(false);
   const byPosition = (a: MatchPlayer, b: MatchPlayer) =>
-    comparePositions(playerForMatchRow(a, players), playerForMatchRow(b, players)) ||
+    comparePositions(playerForMatchRow(a, players), playerForMatchRow(b, players), standings) ||
     (standingForMatchRow(b, players, standings)?.points ?? 0) - (standingForMatchRow(a, players, standings)?.points ?? 0);
   const teamA = rows.filter((row) => row.team === "A" && row.attendanceStatus === "confirmed").sort(byPosition);
   const teamB = rows.filter((row) => row.team === "B" && row.attendanceStatus === "confirmed").sort(byPosition);
@@ -1308,10 +1310,10 @@ function TeamMatchupPanel({
           const form = playerFormForImage(row, data);
           return (
             <div key={row.id} className="flex items-center justify-between gap-2">
-              <span className="flex min-w-0 items-center gap-1.5">
+              <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
                 <span className="truncate text-sm font-bold text-white">{row.name}</span>
-                <span className="text-xs text-(--muted)">{positionFor(player)} · {handicapFor(player)}/5</span>
+                <span className="text-xs text-(--muted)">{lineupRole(player)} · <HandicapStars value={handicapFor(player, standingForMatchRow(row, players, standings))} /></span>
                 {isArq ? (
                   <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[8px] font-black uppercase tracking-wider text-amber-500" title="Arquero">
                     🧤
@@ -1911,7 +1913,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
   const closingRosterRef = useRef(false);
   const closeReturnFocusRef = useRef<HTMLDivElement>(null);
   const closeRouter = useRouter();
-  const standings = useMemo(() => buildStandingsMap(data), [data]);
+  const standings = useMemo(() => buildStandingsMap(data, match), [data, match]);
 
   const [prevRowsKey, setPrevRowsKey] = useState({ initialData, id });
   if (prevRowsKey.initialData !== initialData || prevRowsKey.id !== id) {
@@ -2299,7 +2301,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
           {canPlayers ? (
             <div className="my-3 flex flex-wrap gap-2">
               {rows.filter(row => row.attendanceStatus === "confirmed")
-                .sort((a, b) => comparePositions(playerForMatchRow(a, data.players), playerForMatchRow(b, data.players)))
+                .sort((a, b) => comparePositions(playerForMatchRow(a, data.players), playerForMatchRow(b, data.players), standings))
                 .map(row => {
                   const player = playerForMatchRow(row, data.players);
                   if (!player) return <span key={row.id} className="p-2 text-xs text-(--muted)">{row.name} · Asociar jugador para editar</span>;
@@ -2307,7 +2309,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
                     <button key={row.id} type="button" onClick={() => { setPositionDraft(player); setPositionError(""); }}
                       className="rounded-md border border-(--border) px-3 py-2 text-left text-sm hover:border-(--green)">
                       <Pencil size={12} className="mr-1 inline" />{row.name}
-                      <span className="block text-xs text-(--gold)">{roleLabel(player)} · H {handicapFor(player)}/5</span>
+                      <span className="block text-xs text-(--gold)">{roleLabel(player)} · <HandicapStars value={handicapFor(player, standings.get(player.id))} /></span>
                     </button>
                   );
                 })}
@@ -2554,6 +2556,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
 
       {showAddPlayer ? (
         <AddPlayerModal
+          standings={standings}
           candidates={data.players.filter((player) => player.active && !rows.some((row) => row.playerId === player.id))}
           onClose={() => setShowAddPlayer(false)}
           onAddExisting={addExistingPlayer}

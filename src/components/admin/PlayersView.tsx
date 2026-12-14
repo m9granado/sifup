@@ -5,7 +5,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, ChevronLeft, ChevronRight, Clock, MessageCircle, Pencil, Plus, Save, Shield, TriangleAlert, X } from "lucide-react";
 import { usePermission } from "./AuthMode";
-import { AdminOnlyNotice, Button, Card, Input, Modal, PageTitle, PaymentBadge, PlayerEditorForm, PlayerMergeForm, changeRosterMembership, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
+import { HandicapStars, AdminOnlyNotice, Button, Card, Input, Modal, PageTitle, PaymentBadge, PlayerEditorForm, PlayerMergeForm, changeRosterMembership, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
 import { removePlayerLoginAction, saveMonthlyPaymentAction, savePlayerAction, savePlayerLoginAction, setMatchPlayerPaymentStatusAction, type PlayerLoginInput } from "@/app/actions";
 import type { PlayerLogin } from "@/lib/auth";
 import { todayInSantiago } from "@/lib/sifup-date";
@@ -101,6 +101,7 @@ type PlayerDirectorySortKey = "position" | "name" | "plan" | "nickname" | "playe
 function PlayerDirectoryTable({ players, data, month, isAdmin, onEdit }: { players: Player[]; data: SifupData; month: string; isAdmin: boolean; onEdit: (player: Player) => void }) {
   const canViewFinances = Boolean(data.clubFinance.id);
   const [sort, setSort] = useState<{ key: PlayerDirectorySortKey; direction: "asc" | "desc" }>({ key: "name", direction: "asc" });
+  const ratings = buildStandingsMap(data);
   const rows = players.map((player) => {
     const isMonthly = isPlayerMonthlyForMonth(player.id, month, data.players, data.monthlyPayments);
     const payment = isMonthly ? monthlyPaymentFor(player, month, data.monthlyPayments.find((item) => item.playerId === player.id && item.monthKey === month)) : undefined;
@@ -156,7 +157,7 @@ function PlayerDirectoryTable({ players, data, month, isAdmin, onEdit }: { playe
           {sortedRows.map(({ player, isMonthly, payment, debt, history, played, points }) => {
             const whatsapp = whatsappHref(player.phone);
             return <tr key={player.id} className="border-b border-(--border) last:border-0 hover:bg-white/[0.04]">
-              <td className="px-3 py-2 text-center text-xs font-bold">{player.isGoalkeeper ? "🧤 " : ""}{roleLabel(player)} · H {handicapFor(player)}/5</td>
+              <td className="px-3 py-2 text-center text-xs font-bold">{player.isGoalkeeper ? "🧤 " : ""}{roleLabel(player)} <HandicapStars value={handicapFor(player, ratings.get(player.id))} /></td>
               <td className="px-3 py-3 font-bold text-white"><Link href={`/players/${player.id}`} className="hover:underline">{player.name}</Link></td>
               {canViewFinances ? <td className="px-3 py-3 text-center text-xs font-bold text-(--muted)">{isMonthly ? "Oficial" : "Galleta"}</td> : null}
               <td className="px-3 py-3 text-(--muted)">{player.nickname || "Sin pseudónimo"}</td>

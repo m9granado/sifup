@@ -20,21 +20,31 @@ export function roleLabel(player?: Player) {
   return roles.length === 4 ? "Todas" : roles.join(" / ") || "Sin definir";
 }
 
-export function handicapFor(player?: Player, position = positionFor(player)) {
-  return player?.positionProfile?.levels[position] ?? player?.skillLevel ?? 3;
+type Performance = { historical: number; recent: number; games: number };
+
+export function handicapFor(player?: Player, standing?: { performance?: Performance }, position = positionFor(player)) {
+  const base = player?.positionProfile?.levels[position] ?? player?.skillLevel ?? 3;
+  const form = standing?.performance;
+  if (!form) return base;
+  return Math.round((60 * base + 25 * form.historical + 15 * form.recent) / 10) / 10;
 }
 
-export function comparePositions(a?: Player, b?: Player) {
+export function lineupRole(player?: Player) {
+  return rolesFor(player).length ? positionFor(player) : "Sin definir";
+}
+
+export function comparePositions(a?: Player, b?: Player, standings?: Map<string, PlayerStanding>) {
   return positions.indexOf(positionFor(a)) - positions.indexOf(positionFor(b))
     || Number(!rolesFor(a).length) - Number(!rolesFor(b).length)
-    || handicapFor(b) - handicapFor(a);
+    || handicapFor(b, standings?.get(b?.id ?? "")) - handicapFor(a, standings?.get(a?.id ?? ""));
 }
 
-export function teamHandicap(rows: MatchPlayer[], players: Player[]) {
-  return rows.reduce((sum, row) => sum + handicapFor(playerForMatchRow(row, players)), 0);
+export function teamHandicap(rows: MatchPlayer[], players: Player[], standings: Map<string, PlayerStanding>) {
+  return rows.reduce((sum, row) => sum + handicapFor(playerForMatchRow(row, players), standingForMatchRow(row, players, standings)), 0);
 }
 
 export type PlayerStanding = PlayerRecord & {
+  performance?: Performance;
   id: string;
   name: string;
   nickname: string;
@@ -49,8 +59,9 @@ export type TeamAssignableRow = Pick<MatchPlayer, "attendanceStatus" | "name" | 
 export type RankedTeamRow<T extends TeamAssignableRow> = {
   row: T;
   index: number;
-  standing?: Pick<PlayerStanding, "rank" | "points" | "played" | "wins" | "draws" | "losses">;
+  standing?: Pick<PlayerStanding, "performance" | "rank" | "points" | "played" | "wins" | "draws" | "losses">;
   position: ReturnType<typeof positionFor>;
+  displayRole: string;
   handicap: number;
   duel: number;
   suggestedTeam: Team;
@@ -71,7 +82,7 @@ export type PlayerRecord = {
   form: string;
 };
 
-export function rankingMatches(matches: (Pick<Match, "id" | "date" | "time" | "weekLabel" | "matchFormat"> & Partial<Pick<Match, "status">>)[], results: Pick<MatchResult, "matchId">[], teams: Pick<MatchTeam, "matchId" | "finalRank">[]) {
+export function rankingMatches(matches: (Pick<Match, "id" | "date" | "time" | "weekLabel" | "matchFormat"> & Partial<Pick<Match, "status">>)[], results: Pick<MatchResult, "matchId">[], teams: Pick<MatchTeam, "matchId" | "finalRank">[], limit = STANDINGS_WINDOW) {
   const resultMatchIds = new Set(results.map((result) => result.matchId));
   const teamsByMatch = new Map<string, Pick<MatchTeam, "matchId" | "finalRank">[]>();
   teams.forEach((team) => teamsByMatch.set(team.matchId, [...(teamsByMatch.get(team.matchId) ?? []), team]));
@@ -84,7 +95,7 @@ export function rankingMatches(matches: (Pick<Match, "id" | "date" | "time" | "w
       return matchTeams.length > 0 && matchTeams.every((team) => team.finalRank !== undefined);
     })
     .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))
-    .slice(0, STANDINGS_WINDOW);
+    .slice(0, limit);
 }
 
 export function calculateRankingRecord(appearances: MatchPlayer[], matches: Match[], results: MatchResult[], teams: MatchTeam[]) {
@@ -218,8 +229,39 @@ export function standingsLookup(standings: PlayerStanding[]): Map<string, Player
   return new Map(standings.flatMap((row) => [[row.id, row], [row.name.toLowerCase(), row]] as const));
 }
 
-export function buildStandingsMap(data: Pick<SifupData, "players" | "matchPlayers" | "matches" | "results" | "matchTeams">): Map<string, PlayerStanding> {
-  return standingsLookup(buildStandings(data));
+export function buildStandingsMap(data: Pick<SifupData, "players" | "matchPlayers" | "matches" | "results" | "matchTeams">, before?: Pick<Match, "date" | "time">): Map<string, PlayerStanding> {
+  const standings = standingsLookup(buildStandings(data));
+  const matches = data.matches.filter(m => !before?.date || `${m.date} ${m.time}` < `${before.date} ${before.time}`);
+  const completed = rankingMatches(matches, data.results, data.matchTeams, Infinity);
+  const order = new Map(completed.map((match, index) => [match.id, index]));
+  const results = new Map(data.results.map(result => [result.matchId, result]));
+  const ranks = new Map(data.matchTeams.map(team => [team.id, team.finalRank]));
+  const scores = new Map<string, number[]>();
+  const appearances = data.matchPlayers.filter(row => row.attendanceStatus === "confirmed" && order.has(row.matchId))
+    .sort((a, b) => order.get(a.matchId)! - order.get(b.matchId)!);
+  for (const row of appearances) {
+    const match = completed[order.get(row.matchId)!];
+    const player = playerForMatchRow(row, data.players);
+    if (!player) continue;
+    let points = pointsForMatchRow(row, results.get(row.matchId));
+    if (match.matchFormat === "rey_de_la_cancha") {
+      const rank = row.teamId && ranks.get(row.teamId);
+      if (!rank) continue;
+      points = rank === 1 ? WIN_POINTS : LOSS_POINTS;
+    }
+    if (!points) continue;
+    const history = scores.get(player.id) ?? [];
+    history.push(points === WIN_POINTS ? 5 : points === DRAW_POINTS ? 3 : 1);
+    scores.set(player.id, history);
+  }
+  const average = (values: number[]) => values.reduce((sum, n) => sum + n, 0) / values.length;
+  for (const [id, history] of scores) {
+    const standing = standings.get(id);
+    if (standing) standing.performance = {
+      historical: average(history), recent: average(history.slice(0, STANDINGS_WINDOW)), games: history.length,
+    };
+  }
+  return standings;
 }
 
 export function standingForMatchRow<S>(row: Pick<MatchPlayer, "playerId" | "name">, players: Player[], standings: Map<string, S>): S | undefined {
@@ -242,7 +284,7 @@ function rankByPosition<T extends TeamAssignableRow, S extends NonNullable<Ranke
     .map((row, index) => {
       const standing = standingForMatchRow(row, players, standings);
       const player = playerForMatchRow(row, players);
-      return { row, index, standing, player, line: positionFor(player), position: positionFor(player), handicap: handicapFor(player) };
+      return { row, index, standing, player, line: positionFor(player), position: positionFor(player), handicap: handicapFor(player, standing) };
     })
     .filter((item) => item.row.attendanceStatus === "confirmed")
     .sort((a, b) => b.handicap - a.handicap
@@ -264,13 +306,13 @@ function rankByPosition<T extends TeamAssignableRow, S extends NonNullable<Ranke
       const eligible = flexible.filter(item => rolesFor(item.player).includes(position));
       const candidates = eligible.length ? eligible : flexible.filter(item => !rolesFor(item.player).length);
       if (!candidates.length) break;
-      const distance = (item: typeof last) => Math.abs(handicapFor(item.player, position) - last.handicap);
+      const distance = (item: typeof last) => Math.abs(handicapFor(item.player, item.standing, position) - last.handicap);
       const closest = candidates.reduce((a, b) => distance(a) <= distance(b) ? a : b);
       flexible.splice(flexible.indexOf(closest), 1);
       // Unclassified players remain unclassified, including when facing a keeper.
       if (rolesFor(closest.player).length) {
         closest.position = position;
-        closest.handicap = handicapFor(closest.player, position);
+        closest.handicap = handicapFor(closest.player, closest.standing, position);
         closest.line = position;
       }
       group.push({ ...closest, line: position });
@@ -285,11 +327,11 @@ function rankByPosition<T extends TeamAssignableRow, S extends NonNullable<Ranke
     for (const position of playingRoles) {
       if (position === "Arquero" && (specialists.some(item => item.position === position) || paired.some(item => item.position === position))) continue;
       const available = flexible.filter(item => rolesFor(item.player).includes(position))
-        .sort((a, b) => handicapFor(b.player, position) - handicapFor(a.player, position));
+        .sort((a, b) => handicapFor(b.player, b.standing, position) - handicapFor(a.player, a.standing, position));
       if (available.length < size) continue;
       for (const item of available.slice(0, size)) {
         flexible.splice(flexible.indexOf(item), 1);
-        paired.push({ ...item, line: position, position, handicap: handicapFor(item.player, position) });
+        paired.push({ ...item, line: position, position, handicap: handicapFor(item.player, item.standing, position) });
       }
       added = true;
     }
@@ -309,8 +351,8 @@ function rankByPosition<T extends TeamAssignableRow, S extends NonNullable<Ranke
       order.sort((a, b) => totals[a] - totals[b]);
     }
     const teamIndex = order[index % size];
-    totals[teamIndex] += item.handicap;
-    return { ...item, teamIndex, duel: Math.floor(index / size) };
+    totals[teamIndex] += Math.round(item.handicap * 10);
+    return { ...item, displayRole: rolesFor(item.player).length ? item.position : "Sin definir", teamIndex, duel: Math.floor(index / size) };
   });
   if (shortKeeperGroup) ranked.unshift(...ranked.splice(paired.length));
   return ranked;
@@ -377,6 +419,7 @@ export type RankedRoyalTeamRow<T extends RoyalAssignableRow> = {
   index: number;
   standing?: PlayerStanding;
   position: ReturnType<typeof positionFor>;
+  displayRole: string;
   handicap: number;
   suggestedTeamIndex: 0 | 1 | 2;
 };

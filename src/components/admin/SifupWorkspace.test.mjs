@@ -21,7 +21,7 @@ vm.runInThisContext(`(function(require,module,exports){${compiled}\n})`)((name) 
   if (name.startsWith('react')) return require(name);
   return {};
 }, loaded, loaded.exports);
-const { NewMatchTeamSuggestion, PositionFields } = loaded.exports;
+const { NewMatchTeamSuggestion, PositionFields, HandicapComparison } = loaded.exports;
 
 test('shared modal uses an opaque surface and sticky header without changing the backdrop', () => {
   const modal = source.slice(source.indexOf('export function Modal('), source.indexOf('export function NewMatchTeamSuggestion'));
@@ -156,11 +156,26 @@ test('goalkeeper precedes even players above 100 points', () => {
   assert.deepEqual(buildRankedTeamRows(rows, players, standings).slice(0, 3).map(item => item.row.playerId), ['player-13', 'player-0', 'player-1']);
 });
 
+test('comparison uses actual sides, strongest first, with gaps for missing rivals', () => {
+  const { players, rows, standings } = fixture();
+  players[0].positionProfile = { position: 'Defensa', levels: { Defensa: 2 } };
+  players[1].positionProfile = { position: 'Defensa', levels: { Defensa: 5 } };
+  players[2].positionProfile = { position: 'Defensa', levels: { Defensa: 4 } };
+  const teams = [{ name: 'Rojo', color: 'red', rows: rows.slice(0, 2) }, { name: 'Amarillo', color: 'gold', rows: [rows[2]] }];
+  const html = renderToStaticMarkup(HandicapComparison({ teams, players, standings }));
+  assert.match(html, /Jugador 1 del duelo/);
+  assert.match(html, /Jugador 2 del duelo/);
+  assert.match(html, /3,5 de 5 estrellas/);
+  assert.match(html, /Defensa.*Jugador 2.*Jugador 3.*Jugador 1.*Sin rival/);
+  assert.doesNotMatch(html, /Jugador 4/);
+  assert.equal(teams[0].rows[0].id, 'row-0');
+});
+
 test('review displays draw positions and handicap without changing historical points', () => {
   const props = fixture([13]);
   const html = renderToStaticMarkup(NewMatchTeamSuggestion(props));
   assert.match(html, /#1 - Rojo/);
-  assert.match(html, /Arquero · H 3\/5 · 2 pts/);
+  assert.match(html, /Arquero · .*aria-label="3,0 de 5 estrellas".* · 2 pts/);
   assert.ok(html.indexOf('Jugador 14') < html.indexOf('Jugador 1<'));
   assert.equal(props.standings.get('player-13').points, 2);
 });

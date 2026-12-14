@@ -1144,7 +1144,7 @@ export async function generateBalancedTeams(input: { matchId?: string; date?: st
   const match = resolveMatch(data.matches, input);
   if (!match) throw new Error("No hay partidos registrados.");
 
-  const standings = buildStandingsMap(data);
+  const standings = buildStandingsMap(data, match);
   const rows = data.matchPlayers.filter((row) => row.matchId === match.id);
   const teamAssignment = new Map<string, Team>();
   buildRankedTeamRows(rows, data.players, standings).forEach((item) => {

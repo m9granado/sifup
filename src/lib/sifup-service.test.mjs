@@ -104,7 +104,7 @@ function balancingFixture(goalkeeperIndexes = []) {
     assert.equal(id, matchId);
     data.matchPlayers = [...data.matchPlayers.filter(row => row.matchId !== id), ...structuredClone(rows)];
   };
-  return { ...context, scores };
+  return { ...context, scores, histories };
 }
 
 function closingFixture() {
@@ -518,7 +518,7 @@ test('explicit roster order real SDK descriptor requires exact IDs and authentic
 
 for (const keepers of [[], [13], [12, 13]]) {
   test(`balanced teams use one effective ranking with ${keepers.length} confirmed goalkeepers, preserving pairs and data`, async (t) => {
-    const { data, service, matchId, scores } = balancingFixture(keepers);
+    const { data, service, matchId, scores, histories } = balancingFixture(keepers);
     const before = structuredClone(data);
     const standingsBefore = await service.getPlayerStandings({ minPlayed: 0 });
     const result = await service.generateBalancedTeams({ matchId });
@@ -531,14 +531,31 @@ for (const keepers of [[], [13], [12, 13]]) {
       goalkeeper: { name: 'Fixture 14', points: scores[13] },
       A: result.teams.A.map(row => row.name), B: result.teams.B.map(row => row.name) }));
     assert.deepEqual(assigned.map(row => row.id).sort(), Array.from({ length: 14 }, (_, i) => `target-${i}`).sort());
-    const ranked = scores.map((points, index) => ({ index, points }))
-      .sort((a, b) => Number(keepers.includes(b.index)) - Number(keepers.includes(a.index)) || b.points - a.points);
+    // This fixture has at most five appearances, so recent and historical averages coincide.
+    const ranked = histories.map((games, index) => {
+      const played = games.filter(Boolean);
+      const wins = games.filter(score => score === 4).length;
+      const stars = Math.round(10 * (0.6 * 3 + 0.4 * (1 + 4 * wins / played.length)));
+      return { index, stars, points: scores[index] };
+    }).sort((a, b) => Number(keepers.includes(b.index)) - Number(keepers.includes(a.index))
+      || b.stars - a.stars || b.points - a.points);
+    // The versatile opponent of a lone keeper is the closest in ability.
+    if (keepers.length === 1) {
+      const gap = p => Math.abs(p.stars - ranked[0].stars);
+      const closest = ranked.slice(1).sort((a, b) => gap(a) - gap(b))[0];
+      ranked.splice(ranked.indexOf(closest), 1);
+      ranked.splice(1, 0, closest);
+    }
     const assignments = new Map(assigned.map(row => [row.id, row.team]));
-    ranked.forEach(({ index }, position) => {
-      const expected = ['A', 'B', 'B', 'A'][position % 4];
-      assert.equal(assignments.get(`target-${index}`), expected, `effective rank ${position + 1}`);
-      if (position % 2 === 0) assert.notEqual(assignments.get(`target-${index}`), assignments.get(`target-${ranked[position + 1].index}`));
-    });
+    const totals = { A: 0, B: 0 };
+    for (let i = 0; i < ranked.length; i += 2) {
+      const first = assignments.get('target-' + ranked[i].index);
+      const second = assignments.get('target-' + ranked[i + 1].index);
+      assert.notEqual(first, second);
+      assert.ok(totals[first] <= totals[second]);
+      totals[first] += ranked[i].stars;
+      totals[second] += ranked[i + 1].stars;
+    }
     assert.deepEqual(await service.getPlayerStandings({ minPlayed: 0 }), standingsBefore);
     assert.deepEqual(data.players, before.players);
     assert.deepEqual(data.results, before.results);

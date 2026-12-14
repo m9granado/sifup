@@ -5,10 +5,10 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Save, Shield, Sparkles } from "lucide-react";
-import { Button, Card, NewMatchTeamSuggestion, PageTitle, RoyalTeamRoster, useSifupData, type InitialDataProps } from "./ui";
+import { HandicapComparison, HandicapStars, starsText, Button, Card, NewMatchTeamSuggestion, PageTitle, RoyalTeamRoster, useSifupData, type InitialDataProps } from "./ui";
 import { saveMatchDetailAction, saveMatchTeamsAction } from "@/app/actions";
 import { squadTargetFor } from "@/lib/sifup-constants";
-import { playersForLineup, teamHandicap, comparePositions, handicapFor, positionFor, applyBalancedRoyalTeams, applyBalancedTeams, buildStandingsMap, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
+import { playersForLineup, teamHandicap, comparePositions, handicapFor, lineupRole, applyBalancedRoyalTeams, applyBalancedTeams, buildStandingsMap, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
 import { playerForMatchRow, sortByWhatsappOrder, whatsappOrderFor } from "@/lib/store";
 import type { AttendanceStatus, MatchPlayer, MatchTeam, Player, Team } from "@/lib/types";
 
@@ -26,7 +26,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
   const currentMatch = match;
   const canAssign = canMatches && currentMatch.status === "roster_locked";
 
-  const standings = buildStandingsMap(data);
+  const standings = buildStandingsMap(data, currentMatch);
   const lineup = playersForLineup(rows, data.players, standings, currentMatch.matchFormat === "rey_de_la_cancha" ? 3 : 2);
 
   const orderControl = (
@@ -45,7 +45,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
     if (sort === "name") return left.name.localeCompare(right.name, "es");
     if (sort === "order") return whatsappOrderFor(left) - whatsappOrderFor(right);
     if (sort === "position") {
-      const byPosition = comparePositions(playerForMatchRow(left, lineup), playerForMatchRow(right, lineup));
+      const byPosition = comparePositions(playerForMatchRow(left, lineup), playerForMatchRow(right, lineup), standings);
       if (byPosition) return byPosition;
     }
     const rankA = standingForMatchRow(left, lineup, standings)?.rank ?? Infinity;
@@ -121,6 +121,9 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             Autoasignar por posición
           </Button>
         </div>
+        <HandicapComparison players={lineup} standings={standings} teams={matchTeams.map(team => ({
+          ...team, rows: rows.filter(row => row.attendanceStatus === "confirmed" && row.teamId === team.id),
+        }))} />
         {unassignedRows.length > 0 ? (
           <Card className="mb-4 space-y-2">
             <h2 className="text-sm font-bold text-white">Sin equipo ({unassignedRows.length})</h2>
@@ -131,7 +134,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
                   <li key={row.id} className="flex items-center justify-between gap-2 rounded border border-white/10 bg-black/10 px-2 py-1.5">
                     <span className="truncate text-sm font-semibold text-white">
                       {row.name}
-                       · {positionFor(player)} · H {handicapFor(player)}/5
+                       · {lineupRole(player)} · <HandicapStars value={handicapFor(player, standingForMatchRow(row, lineup, standings))} />
                     </span>
                     <select
                       value=""
@@ -168,8 +171,8 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
 
   const pointsA = teamA.reduce((sum, row) => sum + (standingForMatchRow(row, data.players, standings)?.points ?? 0), 0);
   const pointsB = teamB.reduce((sum, row) => sum + (standingForMatchRow(row, data.players, standings)?.points ?? 0), 0);
-  const handicapA = teamHandicap(teamA, lineup);
-  const handicapB = teamHandicap(teamB, lineup);
+  const handicapA = teamHandicap(teamA, lineup, standings);
+  const handicapB = teamHandicap(teamB, lineup, standings);
   const pointsDifference = Math.abs(pointsA - pointsB);
   const sortedTeamA = teamA.sort(compareRows);
   const sortedTeamB = teamB.sort(compareRows);
@@ -233,7 +236,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--border) bg-white/[0.04] px-3 py-2">
           <p className="text-xs font-bold text-(--muted)">
-            Hándicap · Rojo {handicapA} · Amarillo {handicapB} · Diferencia {Math.abs(handicapA - handicapB)}<br />
+            Rojo {starsText(handicapA)} ★ · Amarillo {starsText(handicapB)} ★ · Diferencia {starsText(Math.abs(handicapA - handicapB))} ★<br />
             {pointsDifference === 0 ? "Igual puntaje de ranking" : `Diferencia: ${pointsDifference} pts`} · {teamRows.length}/{squadTarget} para jugar
           </p>
           {orderControl}
@@ -243,6 +246,10 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
           </Button>
         </div>
 
+        <HandicapComparison players={lineup} standings={standings} teams={[
+          { name: "Rojo", color: "red", rows: teamA },
+          { name: "Amarillo", color: "gold", rows: teamB },
+        ]} />
         <details className="rounded-md border border-(--border) p-3">
           <summary className="cursor-pointer text-sm font-semibold text-white">Revisar orden y reparto sugerido</summary>
           <div className="mt-3"><NewMatchTeamSuggestion rows={rows} players={data.players} standings={standings} /></div>
@@ -322,7 +329,7 @@ function TeamSelectorRow({ row, onChange, players, standings, disabled }: { row:
             </span>
           ) : null}
         </p>
-        <p className="text-xs text-(--muted)">{positionFor(player)} · H {handicapFor(player)}/5 · {standing ? <><span>#{standing.rank} · </span><span className="text-sm font-black text-(--gold)">{standing.points} pts</span></> : "Sin ranking"}</p>
+        <p className="text-xs text-(--muted)">{lineupRole(player)} · <HandicapStars value={handicapFor(player, standing)} /> · {standing ? <><span>#{standing.rank} · </span><span className="text-sm font-black text-(--gold)">{standing.points} pts</span></> : "Sin ranking"}</p>
       </div>
       <div className="flex shrink-0 items-center gap-1" role="group" aria-label={`Asignar equipo a ${row.name}`}>
         <button

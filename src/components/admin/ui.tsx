@@ -5,7 +5,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, useTransition } from
 import { Clipboard, MessageCircle, Save, Shield, X } from "lucide-react";
 import { mergePlayersAction, setMonthlyRosterAction } from "@/app/actions";
 import { type Position } from "@/lib/types";
-import { comparePositions, handicapFor, playingRoles, rolesFor, teamHandicap, buildRankedTeamRows, positionFor, standingForMatchRow, type PlayerStanding, type TeamAssignableRow } from "@/lib/standings";
+import { comparePositions, handicapFor, playingRoles, rolesFor, teamHandicap, buildRankedTeamRows, lineupRole, standingForMatchRow, type PlayerStanding, type TeamAssignableRow } from "@/lib/standings";
 import { formatCurrency, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, planRosterChange, playerForMatchRow, upsertMonthlyPayment, type RosterChangePlan } from "@/lib/store";
 import { MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_COLOR_LABEL, PAYMENT_STATUS_LABEL, TEAM_NAME } from "@/lib/sifup-constants";
 import type { MatchPlayer, MatchTeam, MatchTeamColor, PaymentStatus, Player, SifupData } from "@/lib/types";
@@ -272,6 +272,126 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
 }
 
 
+export function starsText(value: number) {
+  return value.toFixed(1).replace(".", ",");
+}
+
+export function HandicapStars({ value }: { value: number }) {
+  return (
+    <span role="img" aria-label={`${starsText(value)} de 5 estrellas`} className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-bold tabular-nums text-(--gold) sm:text-xs">
+      <span aria-hidden="true" className="relative inline-block leading-none text-white/25">★★★★★
+        <span className="absolute inset-y-0 left-0 overflow-hidden text-(--gold)" style={{ width: `${value * 20}%` }}>★★★★★</span>
+      </span>
+      {starsText(value)}
+    </span>
+  );
+}
+
+function DuelPicker({ options }: { options: { row: MatchPlayer; role: string; value: number; team: string }[] }) {
+  const [ids, setIds] = useState(["", ""]);
+  const [left, right] = ids.map(id => options.find(item => item.row.id === id));
+  if (options.length < 2) return null;
+  return (
+    <div className="mt-3 rounded-md bg-black/20 p-2">
+      <h3 className="mb-2 text-xs font-bold">Jugador vs. jugador</h3>
+      <div className="grid grid-cols-2 gap-2 text-center">
+        {[left, right].map((item, i) => (
+          <div key={i} className="min-w-0">
+            <select aria-label={`Jugador ${i + 1} del duelo`} value={item?.row.id ?? ""}
+              className="h-9 w-full rounded-md border border-white/10 bg-(--panel-strong) px-1 text-xs"
+              onChange={e => setIds(ids.map((id, index) => index === i ? e.target.value : id))}>
+              <option value="">Elegir jugador</option>
+              {options.map(option => (
+                <option key={option.row.id} value={option.row.id} disabled={option.row.id === ids[1 - i]}>
+                  {option.row.name} · {option.team}
+                </option>
+              ))}
+            </select>
+            {item && <p className="mt-1 text-xs">{item.role} <HandicapStars value={item.value} /></p>}
+          </div>
+        ))}
+      </div>
+      {left && right && <p className="mt-2 text-center text-xs font-semibold text-white">
+        {left.value === right.value ? "Hándicap idéntico" : `${(left.value > right.value ? left : right).row.name} tiene ${starsText(Math.abs(left.value - right.value))} ★ más`}
+      </p>}
+    </div>
+  );
+}
+
+export function HandicapComparison({ teams, players, standings }: {
+  teams: { name: string; color: MatchTeamColor; rows: MatchPlayer[] }[];
+  players: Player[];
+  standings: Map<string, PlayerStanding>;
+}) {
+  const sides = teams.map(team => team.rows.map(row => {
+    const player = playerForMatchRow(row, players);
+    const standing = standingForMatchRow(row, players, standings);
+    return {
+      row, team: team.name, role: lineupRole(player),
+      value: handicapFor(player, standing), base: handicapFor(player), form: standing?.performance,
+    };
+  }).sort((a, b) => b.value - a.value || a.row.name.localeCompare(b.row.name, "es")));
+  if (!sides.some(side => side.length > 0)) return null;
+  const columns = teams.length === 2 ? "grid grid-cols-2" : "grid grid-cols-3";
+  const total = (side: typeof sides[number]) => side.reduce((sum, item) => sum + item.value, 0);
+  return (
+    <section className="mb-4 rounded-lg border border-(--border) bg-white/[0.03] p-3">
+      <h2 className="font-bold text-white">Hándicap por posición</h2>
+      <p className="mb-3 text-xs text-(--muted)">Equipos actuales · Promedio por jugador. Abre cada línea para comparar rivales y cada nombre para ver el cálculo.</p>
+      <div className={`${columns} gap-2 text-center`}>
+        {teams.map((team, i) => (
+          <div key={i} className={`min-w-0 rounded-md py-2 text-sm font-bold ${MATCH_TEAM_COLOR_CLASSES[team.color].bg} ${MATCH_TEAM_COLOR_CLASSES[team.color].text}`}>
+            <p className="break-words">{team.name}</p>
+            {sides[i].length ? <HandicapStars value={total(sides[i]) / sides[i].length} /> : "Sin jugadores"}
+            <p className="text-xs text-(--muted)">{sides[i].length} jug. · {starsText(total(sides[i]))} ★</p>
+          </div>
+        ))}
+      </div>
+      <DuelPicker options={sides.flat()} />
+      {[...playingRoles, "Todas", "Sin definir"].map(role => {
+        const groups = sides.map(side => side.filter(item => item.role === role));
+        const count = Math.max(...groups.map(group => group.length));
+        if (!count) return null;
+        return (
+          <details key={role} className="mt-2 border-t border-white/10 text-sm">
+            <summary className="cursor-pointer pt-2 font-semibold text-white">
+              {role}
+              <span className={`${columns} mt-1 gap-2 text-center`}>
+                {groups.map((group, i) => (
+                  <span key={i} className="min-w-0 text-xs text-(--muted)">
+                    {group.length ? <><HandicapStars value={total(group) / group.length} /> <span className="whitespace-nowrap">({group.length} jug.)</span></> : "Sin jugadores"}
+                  </span>
+                ))}
+              </span>
+            </summary>
+            {Array.from({ length: count }, (_, index) => (
+              <div key={index} className={`${columns} mt-2 gap-2 text-center`}>
+                {groups.map((group, i) => {
+                  const item = group[index];
+                  if (!item) return <span key={i} className="self-center text-xs text-(--muted)">Sin rival</span>;
+                  return (
+                    <details key={item.row.id} className="min-w-0 rounded-md bg-black/20 p-1 text-xs">
+                      <summary className="cursor-pointer break-words font-semibold">
+                        <span className={MATCH_TEAM_COLOR_CLASSES[teams[i].color].text}>{item.row.name}</span>
+                        <br /><HandicapStars value={item.value} />
+                      </summary>
+                      <p className="mt-1 text-(--muted)">Base {item.base}</p>
+                      {item.form ? (
+                        <p className="text-(--muted)">Histórico {starsText(item.form.historical)} ({item.form.games} PJ)<br />Reciente {starsText(item.form.recent)}</p>
+                      ) : <p className="text-(--muted)">Sin historial</p>}
+                    </details>
+                  );
+                })}
+              </div>
+            ))}
+          </details>
+        );
+      })}
+      <p className="mt-3 text-xs text-(--muted)">60 % nivel por posición · 25 % histórico · 15 % últimas cinco apariciones. Victoria 5 ★, empate 3 ★, derrota 1 ★. Sin resultados se usa el nivel manual.</p>
+    </section>
+  );
+}
+
 export function NewMatchTeamSuggestion<T extends TeamAssignableRow>({ rows, players, standings }: { rows: T[]; players: Player[]; standings: Map<string, PlayerStanding> }) {
   const rankedRows = buildRankedTeamRows(rows, players, standings);
   const teamA = rankedRows.filter((item) => item.suggestedTeam === "A");
@@ -320,7 +440,7 @@ export function NewMatchTeamSuggestion<T extends TeamAssignableRow>({ rows, play
                       </span>
                     ) : null}
                   </p>
-                  <p className="text-xs font-semibold text-(--gold)">{item.position} · H {item.handicap}/5 · {item.standing?.points ?? 0} pts</p>
+                  <p className="text-xs font-semibold text-(--gold)">{item.displayRole} · <HandicapStars value={item.handicap} /> · {item.standing?.points ?? 0} pts</p>
                 </div>
               );
             })}
@@ -379,7 +499,7 @@ export function RoyalTeamRoster({
     <div className="grid gap-3 lg:grid-cols-3">
       {teams.map((team) => {
         const colorClasses = MATCH_TEAM_COLOR_CLASSES[team.color];
-        const teamRows = confirmedRows.filter((row) => row.teamId === team.id).sort(compareRows ?? ((a, b) => comparePositions(playerForMatchRow(a, players), playerForMatchRow(b, players))));
+        const teamRows = confirmedRows.filter((row) => row.teamId === team.id).sort(compareRows ?? ((a, b) => comparePositions(playerForMatchRow(a, players), playerForMatchRow(b, players), standings)));
         const points = royalTeamRankingTotal(rows, players, standings, team.id);
         return (
           <div key={team.id} className={`space-y-2 rounded-md border p-3 ${colorClasses.border} ${colorClasses.bg}`}>
@@ -403,7 +523,7 @@ export function RoyalTeamRoster({
             ) : (
               <p className={`text-sm font-black uppercase tracking-wide ${colorClasses.text}`}>{team.name}</p>
             )}
-            <p className={`text-xs font-black uppercase ${colorClasses.text}`}>{teamRows.length} jug · {points} pts · H {teamHandicap(teamRows, players)}</p>
+            <p className={`text-xs font-black uppercase ${colorClasses.text}`}>{teamRows.length} jug · {points} pts · {starsText(teamHandicap(teamRows, players, standings))} ★</p>
             <ul className="space-y-1">
               {teamRows.map((row) => {
                 const player = playerForMatchRow(row, players);
@@ -411,7 +531,7 @@ export function RoyalTeamRoster({
                   <li key={row.id} className="flex items-center justify-between gap-2 rounded border border-white/10 bg-black/10 px-2 py-1">
                     <span className="truncate text-xs font-semibold text-white">
                       {row.name}
-                       · {positionFor(player)} · H {handicapFor(player)}/5
+                       · {lineupRole(player)} · <HandicapStars value={handicapFor(player, standingForMatchRow(row, players, standings))} />
                     </span>
                     {isAdmin ? (
                       <select
@@ -456,7 +576,7 @@ export function PositionFields({ player, onChange }: { player: Player; onChange:
             {role}
           </label>
           {roles.includes(role) && (
-            <select aria-label={`Hándicap de ${role}`} className="h-9 rounded-md bg-(--panel-strong) px-2" value={levels[role] ?? ""}
+            <select aria-label={`Nivel manual de ${role}`} className="h-9 rounded-md bg-(--panel-strong) px-2" value={levels[role] ?? ""}
               onChange={e => {
                 const next = { ...levels };
                 if (e.target.value) next[role] = Number(e.target.value) as Player["skillLevel"];
@@ -473,7 +593,7 @@ export function PositionFields({ player, onChange }: { player: Player; onChange:
         <input type="checkbox" className="size-4 accent-(--green)" checked={all} onChange={e => update(e.target.checked ? playingRoles : [])} />
         Todas
       </label>
-      <p className="text-xs text-(--muted)">Puedes marcar varias. Cada posición conserva su nivel de 1 (inicial) a 5 (avanzado) en todos los partidos. Sin marcas se usa el nivel general.</p>
+      <p className="text-xs text-(--muted)">El nivel manual aporta el 60 % del hándicap cuando hay resultados. Puedes marcar varias. Cada posición conserva su nivel de 1 (inicial) a 5 (avanzado) en todos los partidos. Sin marcas se usa el nivel general.</p>
     </fieldset>
   );
 }

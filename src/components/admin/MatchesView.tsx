@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { CalendarPlus, Plus, Save, WalletCards } from "lucide-react";
 import { MatchesList } from "./MatchesList";
 import { usePermission } from "./AuthMode";
-import { Button, Card, CtaLink, Input, NewMatchTeamSuggestion, PageTitle, useSifupData, type InitialDataProps } from "./ui";
+import { HandicapStars, starsText, Button, Card, CtaLink, Input, NewMatchTeamSuggestion, PageTitle, useSifupData, type InitialDataProps } from "./ui";
 import { saveMatchAction } from "@/app/actions";
 import { parseWhatsAppList } from "@/lib/parser";
 import { monthKey, todayInSantiago, weekLabel } from "@/lib/sifup-date";
@@ -168,14 +168,14 @@ function NewMatchRoyalTeamSuggestion<T extends RoyalAssignableRow>({
                   ))}
                 </select>
               </div>
-              <p className={`text-xs font-black uppercase ${colorClasses.text}`}>{teamRows.length} jug · {points} pts · H {teamRows.reduce((sum, item) => sum + item.handicap, 0)}</p>
+              <p className={`text-xs font-black uppercase ${colorClasses.text}`}>{teamRows.length} jug · {points} pts · {starsText(teamRows.reduce((sum, item) => sum + item.handicap, 0))} ★</p>
               <div className="space-y-1">
                 {teamRows.map((item) => {
                   const isArq = playerForMatchRow(item.row, players)?.isGoalkeeper === true;
                   return (
                     <div key={`${item.index}-${item.row.name}`} className="rounded border border-white/10 bg-black/10 px-2 py-1">
                       <p className="truncate text-xs font-semibold text-white">
-                        {item.row.name} · {item.position} · H {item.handicap}/5
+                        {item.row.name} · {item.displayRole} · <HandicapStars value={item.handicap} />
                         {isArq ? <span className="ml-1 text-[8px] font-black text-amber-500 uppercase">ARQ</span> : null}
                       </p>
                     </div>
@@ -202,19 +202,19 @@ export function NewMatchPage({ initialData }: InitialDataProps) {
   const [royalTeams, setRoyalTeams] = useState<[RoyalTeamDraft, RoyalTeamDraft, RoyalTeamDraft]>(
     () => [0, 1, 2].map((index) => ({ id: newId("team"), name: `Equipo ${index + 1}`, color: MATCH_TEAM_DEFAULT_COLORS[index] })) as [RoyalTeamDraft, RoyalTeamDraft, RoyalTeamDraft],
   );
-  const standings = useMemo(() => buildStandingsMap(data), [data]);
+  const standings = useMemo(() => buildStandingsMap(data, match), [data, match]);
   const royalTeamIds = useMemo(() => royalTeams.map((team) => team.id) as [string, string, string], [royalTeams]);
 
-  function balanceRows<T extends RoyalAssignableRow & TeamAssignableRow>(source: T[]): T[] {
+  function balanceRows<T extends RoyalAssignableRow & TeamAssignableRow>(source: T[], ratings = standings): T[] {
     return matchFormat === "rey_de_la_cancha"
-      ? applyBalancedRoyalTeams(source, data.players, standings, royalTeamIds)
-      : applyBalancedTeams(source, data.players, standings);
+      ? applyBalancedRoyalTeams(source, data.players, ratings, royalTeamIds)
+      : applyBalancedTeams(source, data.players, ratings);
   }
 
   function parse() {
     const parsed = parseWhatsAppList(raw, PER_MATCH_AMOUNT);
     setMatch((current) => ({ ...parsed.match, totalCost: current.totalCost }));
-    setRows(balanceRows(parsed.players));
+    setRows(balanceRows(parsed.players, buildStandingsMap(data, parsed.match)));
     setErrors(parsed.errors);
   }
 

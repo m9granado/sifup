@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculatePlayerRecord, calculateRankingRecord, calculateRoyalRecord, pointsForMatchRow, rankingMatches } from "./standings";
+import type { Player, SifupData } from "./types";
+import { buildStandingsMap, handicapFor, calculatePlayerRecord, calculateRankingRecord, calculateRoyalRecord, pointsForMatchRow, rankingMatches } from "./standings";
 
 test("calculatePlayerRecord applies 4/2/1 to wins, draws and losses", () => {
   const appearances = [
@@ -100,4 +101,27 @@ test("calculateRankingRecord scores 7x7 matches like standard two-team matches",
   assert.deepEqual(calculateRankingRecord([appearance], [match], [result], []), {
     played: 1, wins: 1, draws: 0, losses: 0, winRate: 100, points: 4, form: "1-0-0",
   });
+});
+
+test("handicap uses all prior results and last five appearances without changing ranking", () => {
+  const player = { id: "p", name: "Test", nickname: "", skillLevel: 3,
+    positionProfile: { position: "Defensa", levels: { Defensa: 4, Delantero: 1 } } } as Player;
+  const dates = Array.from({ length: 10 }, (_, i) => "2026-12-" + String(i + 1).padStart(2, "0"));
+  const data = {
+    players: [player],
+    matches: dates.map((date, i) => ({ id: date, date, time: "20:00", status: i === 6 ? "suspended" : "played",
+      matchFormat: i === 5 ? "rey_de_la_cancha" : "clasico" })),
+    matchPlayers: dates.map((matchId, i) => ({ matchId, playerId: "p", name: "Test", team: "A",
+      teamId: i === 5 ? "champ" : undefined, attendanceStatus: i === 7 ? "out" : "confirmed" })),
+    matchTeams: [{ id: "champ", matchId: dates[5], finalRank: 1 }],
+    results: dates.map((matchId, i) => ({ matchId, winner: i === 0 ? "B" : i === 1 ? "draw" : "A" })),
+  } as SifupData;
+  const standing = buildStandingsMap(data, data.matches[8]).get("p");
+  assert.deepEqual(standing?.performance, { games: 6, historical: 4, recent: 4.6 });
+  assert.equal(handicapFor(player, standing), 4.1);
+  assert.equal(handicapFor(player, standing, "Delantero"), 2.3);
+  assert.equal(handicapFor(player, standing, "Arquero"), 3.5);
+  assert.equal(handicapFor(player, buildStandingsMap(data, data.matches[0]).get("p")), 4);
+  assert.equal(handicapFor(undefined), 3);
+  assert.equal(standing?.points, buildStandingsMap(data).get("p")?.points);
 });
