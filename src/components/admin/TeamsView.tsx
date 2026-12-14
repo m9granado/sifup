@@ -161,8 +161,10 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
           </Button>
         </div>
         {playerEditor}
-        <HandicapComparison onEditPlayer={openPlayer} players={lineup} standings={standings} teams={matchTeams.map(team => ({
-          ...team, rows: rows.filter(row => row.attendanceStatus === "confirmed" && row.teamId === team.id),
+        <HandicapComparison onEditPlayer={openPlayer} players={lineup} standings={standings}
+          unassigned={unassignedRows} canAssign={canAssign && !isPending} teams={matchTeams.map(team => ({
+          ...team, assign: rowId => assignRoyalTeam(rowId, team.id),
+          rows: rows.filter(row => row.attendanceStatus === "confirmed" && row.teamId === team.id),
         }))} />
         {unassignedRows.length > 0 ? (
           <Card className="mb-4 space-y-2">
@@ -288,9 +290,10 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
 
         {playerEditor}
 
-        <HandicapComparison onEditPlayer={openPlayer} players={lineup} standings={standings} teams={[
-          { name: "Rojo", color: "red", rows: teamA },
-          { name: "Amarillo", color: "gold", rows: teamB },
+        <HandicapComparison onEditPlayer={openPlayer} players={lineup} standings={standings}
+          unassigned={sortedUnassigned} canAssign={canAssign && !isPending} teams={[
+          { name: "Rojo", color: "red", rows: teamA, assign: rowId => handleTeamChange(rowId, "A") },
+          { name: "Amarillo", color: "gold", rows: teamB, assign: rowId => handleTeamChange(rowId, "B") },
         ]} />
         <details className="rounded-md border border-(--border) p-3">
           <summary className="cursor-pointer text-sm font-semibold text-white">Revisar orden y reparto sugerido</summary>

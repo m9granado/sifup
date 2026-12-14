@@ -176,6 +176,21 @@ test('comparison uses actual sides, strongest first, with gaps for missing rival
   assert.equal(teams[0].rows[0].id, 'row-0');
 });
 
+test('reassignment offers same-line rivals, direct moves and unassigned players only when allowed', () => {
+  const { players, rows, standings } = fixture([2]);
+  for (const player of players.slice(0, 2)) player.positionProfile = { position: 'Defensa', levels: {} };
+  const teams = [
+    { name: 'Rojo', color: 'red', rows: [rows[0]] },
+    { name: 'Amarillo', color: 'gold', rows: [rows[1], rows[2]] },
+  ];
+  const props = { teams, players, standings, unassigned: [rows[3]] };
+  const html = renderToStaticMarkup(HandicapComparison({ ...props, canAssign: true }));
+  assert.match(html, /Reasignar a Jugador 1 · Defensa.*↔ Jugador 2 · Amarillo.*Mover a Amarillo/);
+  assert.doesNotMatch(html, /↔ Jugador 3/);
+  assert.match(html, /Reasignar a Jugador 4 · Sin definir.*Mover a Rojo.*Mover a Amarillo/);
+  assert.doesNotMatch(renderToStaticMarkup(HandicapComparison({ ...props, canAssign: false })), /Reasignar a|Mover a/);
+});
+
 test('review displays draw positions and handicap without changing historical points', () => {
   const props = fixture([13]);
   const html = renderToStaticMarkup(NewMatchTeamSuggestion(props));

@@ -318,9 +318,11 @@ function DuelPicker({ options }: { options: { row: MatchPlayer; role: string; va
   );
 }
 
-export function HandicapComparison({ teams, players, standings, onEditPlayer }: {
+export function HandicapComparison({ teams, players, standings, onEditPlayer, canAssign, unassigned = [] }: {
+  canAssign: boolean;
+  unassigned?: MatchPlayer[];
   onEditPlayer?: (playerId: string) => void;
-  teams: { name: string; color: MatchTeamColor; rows: MatchPlayer[] }[];
+  teams: { name: string; color: MatchTeamColor; rows: MatchPlayer[]; assign: (rowId: string) => void }[];
   players: Player[];
   standings: Map<string, PlayerStanding>;
 }) {
@@ -332,13 +334,46 @@ export function HandicapComparison({ teams, players, standings, onEditPlayer }: 
       value: handicapFor(player, standing), base: handicapFor(player), form: standing?.performance,
     };
   }).sort((a, b) => b.value - a.value || a.row.name.localeCompare(b.row.name, "es")));
-  if (!sides.some(side => side.length > 0)) return null;
+  const pending = canAssign ? unassigned : [];
+  if (!teams.length || (!pending.length && !sides.some(side => side.length))) return null;
+
+  function reassignMenu(row: MatchPlayer, from: number, role: string) {
+    if (!canAssign) return null;
+    const destinations = teams.map((team, index) => ({ team, index })).filter(dest => dest.index !== from);
+    const rivals = from < 0 ? [] : destinations.flatMap(({ team, index }) =>
+      sides[index].filter(item => item.role === role).map(item => ({ team, rival: item.row })));
+    return (
+      <select aria-label={`Reasignar a ${row.name} · ${role}`} value=""
+        className="mt-1 h-9 w-full max-w-48 rounded-md border border-white/15 bg-(--panel-strong) px-1 text-xs font-semibold text-white"
+        onChange={event => {
+          const value = event.target.value;
+          const swap = rivals.find(({ rival }) => value === `swap:${rival.id}`);
+          if (swap) {
+            swap.team.assign(row.id);
+            teams[from].assign(swap.rival.id);
+          } else if (value) {
+            teams[Number(value)].assign(row.id);
+          }
+        }}>
+        <option value="" disabled>{from < 0 ? "Asignar a…" : "Reasignar…"}</option>
+        {rivals.length > 0 && (
+          <optgroup label={`Intercambiar · ${role}`}>
+            {rivals.map(({ team, rival }) => (
+              <option key={rival.id} value={`swap:${rival.id}`}>↔ {rival.name} · {team.name}</option>
+            ))}
+          </optgroup>
+        )}
+        {destinations.map(({ team, index }) => <option key={index} value={index}>Mover a {team.name}</option>)}
+      </select>
+    );
+  }
   const columns = teams.length === 2 ? "grid grid-cols-2" : "grid grid-cols-3";
   const total = (side: typeof sides[number]) => side.reduce((sum, item) => sum + item.value, 0);
   return (
     <section className="mb-4 rounded-lg border border-(--border) bg-white/[0.03] p-3">
-      <h2 className="font-bold text-white">Hándicap por posición</h2>
-      <p className="mb-3 text-xs text-(--muted)">Equipos actuales · Promedio por jugador. Abre una posición para comparar rivales. Pulsa el nombre para {onEditPlayer ? "editar la ficha" : "ver la ficha"} y las estrellas para ver el cálculo.</p>
+      <h2 className="font-bold text-white">{canAssign ? "Reasignar por posición" : "Hándicap por posición"}</h2>
+      {canAssign && <p className="my-1 text-sm text-white">Abre una posición para intercambiar rivales o mover un jugador. Guarda los equipos para aplicar los cambios.</p>}
+      <p className="mb-3 text-xs text-(--muted)">Hándicap por posición · Promedio por jugador. Pulsa el nombre para {onEditPlayer ? "editar la ficha" : "ver la ficha"} y las estrellas para ver el cálculo.</p>
       <div className={`${columns} gap-2 text-center`}>
         {teams.map((team, i) => (
           <div key={i} className={`min-w-0 rounded-md py-2 text-sm font-bold ${MATCH_TEAM_COLOR_CLASSES[team.color].bg} ${MATCH_TEAM_COLOR_CLASSES[team.color].text}`}>
@@ -352,11 +387,13 @@ export function HandicapComparison({ teams, players, standings, onEditPlayer }: 
       {[...playingRoles, "Todas", "Sin definir"].map(role => {
         const groups = sides.map(side => side.filter(item => item.role === role));
         const count = Math.max(...groups.map(group => group.length));
-        if (!count) return null;
+        const waiting = pending.filter(row => lineupRole(playerForMatchRow(row, players)) === role);
+        if (!count && !waiting.length) return null;
         return (
           <details key={role} className="mt-2 border-t border-white/10 text-sm">
             <summary className="cursor-pointer pt-2 font-semibold text-white">
               {role}
+              {waiting.length > 0 && <span className="ml-2 text-xs text-(--gold)">{waiting.length} sin equipo</span>}
               <span className={`${columns} mt-1 gap-2 text-center`}>
                 {groups.map((group, i) => (
                   <span key={i} className="min-w-0 text-xs text-(--muted)">
@@ -365,6 +402,12 @@ export function HandicapComparison({ teams, players, standings, onEditPlayer }: 
                 ))}
               </span>
             </summary>
+            {waiting.map(row => (
+              <div key={row.id} className="mt-2 flex items-center justify-between gap-2 rounded-md bg-black/20 px-2 py-1 text-xs">
+                <span>{row.name} · Sin equipo</span>
+                {reassignMenu(row, -1, role)}
+              </div>
+            ))}
             {Array.from({ length: count }, (_, index) => (
               <div key={index} className={`${columns} mt-2 gap-2 text-center`}>
                 {groups.map((group, i) => {
@@ -389,6 +432,7 @@ export function HandicapComparison({ teams, players, standings, onEditPlayer }: 
                           <p className="text-(--muted)">Histórico {starsText(item.form.historical)} ({item.form.games} PJ)<br />Reciente {starsText(item.form.recent)}</p>
                         ) : <p className="text-(--muted)">Sin historial</p>}
                       </details>
+                      {reassignMenu(item.row, i, role)}
                     </div>
                   );
                 })}
