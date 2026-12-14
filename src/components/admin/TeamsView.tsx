@@ -5,11 +5,11 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Save, Shield, Sparkles } from "lucide-react";
-import { HandicapComparison, HandicapStars, starsText, Button, Card, NewMatchTeamSuggestion, PageTitle, RoyalTeamRoster, useSifupData, type InitialDataProps } from "./ui";
-import { saveMatchDetailAction, saveMatchTeamsAction } from "@/app/actions";
+import { Modal, PlayerEditorForm, HandicapComparison, HandicapStars, starsText, Button, Card, NewMatchTeamSuggestion, PageTitle, RoyalTeamRoster, useSifupData, type InitialDataProps } from "./ui";
+import { savePlayerAction, saveMatchDetailAction, saveMatchTeamsAction } from "@/app/actions";
 import { squadTargetFor } from "@/lib/sifup-constants";
 import { playersForLineup, teamHandicap, comparePositions, handicapFor, lineupRole, applyBalancedRoyalTeams, applyBalancedTeams, buildStandingsMap, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
-import { playerForMatchRow, sortByWhatsappOrder, whatsappOrderFor } from "@/lib/store";
+import { syncSavedPlayer, playerForMatchRow, sortByWhatsappOrder, whatsappOrderFor } from "@/lib/store";
 import type { AttendanceStatus, MatchPlayer, MatchTeam, Player, Team } from "@/lib/types";
 
 export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps) {
@@ -21,6 +21,9 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
   const [error, setError] = useState("");
   const router = useRouter();
   const canMatches = usePermission("matches");
+  const canEditPlayers = usePermission("players");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [playerError, setPlayerError] = useState("");
 
   if (!match) return <PageTitle title="Partido no encontrado" description="No existe en la base de datos." />;
   const currentMatch = match;
@@ -28,6 +31,42 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
 
   const standings = buildStandingsMap(data, currentMatch);
   const lineup = playersForLineup(rows, data.players, standings, currentMatch.matchFormat === "rey_de_la_cancha" ? 3 : 2);
+
+  // Edit the saved profile, not the temporary position chosen for this lineup.
+  const editing = data.players.find(player => player.id === editingId);
+  const openPlayer = canEditPlayers ? (playerId: string) => {
+    setPlayerError("");
+    setEditingId(playerId);
+  } : undefined;
+
+  function saveProfile(patch: Partial<Player>) {
+    if (!editing || isPending) return;
+    const updated = { ...editing, ...patch, updatedAt: new Date().toISOString() };
+    if (!updated.name.trim()) {
+      setPlayerError("Ingresa el nombre del jugador.");
+      return;
+    }
+    setPlayerError("");
+    startTransition(async () => {
+      try {
+        await savePlayerAction(updated);
+        commit(current => syncSavedPlayer(current, updated));
+        setRows(current => current.map(row => row.playerId === updated.id ? { ...row, name: updated.name } : row));
+        setEditingId(null);
+      } catch (err) {
+        setPlayerError(err instanceof Error ? err.message : "No se pudo guardar la ficha.");
+      }
+    });
+  }
+
+  const playerEditor = canEditPlayers && editing ? (
+    <Modal title={`Editar ficha de ${editing.name}`} onClose={() => { if (!isPending) setEditingId(null); }}>
+      <fieldset disabled={isPending} aria-busy={isPending}>
+        <PlayerEditorForm player={editing} onSave={saveProfile} allowMerge={false} />
+      </fieldset>
+      {playerError && <p role="alert" className="mt-2 text-sm text-(--gold)">{playerError}</p>}
+    </Modal>
+  ) : null;
 
   const orderControl = (
     <label className="flex items-center gap-2 text-xs font-semibold text-(--muted)">
@@ -121,7 +160,8 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             Autoasignar por posición
           </Button>
         </div>
-        <HandicapComparison players={lineup} standings={standings} teams={matchTeams.map(team => ({
+        {playerEditor}
+        <HandicapComparison onEditPlayer={openPlayer} players={lineup} standings={standings} teams={matchTeams.map(team => ({
           ...team, rows: rows.filter(row => row.attendanceStatus === "confirmed" && row.teamId === team.id),
         }))} />
         {unassignedRows.length > 0 ? (
@@ -246,7 +286,9 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
           </Button>
         </div>
 
-        <HandicapComparison players={lineup} standings={standings} teams={[
+        {playerEditor}
+
+        <HandicapComparison onEditPlayer={openPlayer} players={lineup} standings={standings} teams={[
           { name: "Rojo", color: "red", rows: teamA },
           { name: "Amarillo", color: "gold", rows: teamB },
         ]} />

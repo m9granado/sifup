@@ -318,7 +318,8 @@ function DuelPicker({ options }: { options: { row: MatchPlayer; role: string; va
   );
 }
 
-export function HandicapComparison({ teams, players, standings }: {
+export function HandicapComparison({ teams, players, standings, onEditPlayer }: {
+  onEditPlayer?: (playerId: string) => void;
   teams: { name: string; color: MatchTeamColor; rows: MatchPlayer[] }[];
   players: Player[];
   standings: Map<string, PlayerStanding>;
@@ -327,7 +328,7 @@ export function HandicapComparison({ teams, players, standings }: {
     const player = playerForMatchRow(row, players);
     const standing = standingForMatchRow(row, players, standings);
     return {
-      row, team: team.name, role: lineupRole(player),
+      row, playerId: player?.id, team: team.name, role: lineupRole(player),
       value: handicapFor(player, standing), base: handicapFor(player), form: standing?.performance,
     };
   }).sort((a, b) => b.value - a.value || a.row.name.localeCompare(b.row.name, "es")));
@@ -337,7 +338,7 @@ export function HandicapComparison({ teams, players, standings }: {
   return (
     <section className="mb-4 rounded-lg border border-(--border) bg-white/[0.03] p-3">
       <h2 className="font-bold text-white">Hándicap por posición</h2>
-      <p className="mb-3 text-xs text-(--muted)">Equipos actuales · Promedio por jugador. Abre cada línea para comparar rivales y cada nombre para ver el cálculo.</p>
+      <p className="mb-3 text-xs text-(--muted)">Equipos actuales · Promedio por jugador. Abre una posición para comparar rivales. Pulsa el nombre para {onEditPlayer ? "editar la ficha" : "ver la ficha"} y las estrellas para ver el cálculo.</p>
       <div className={`${columns} gap-2 text-center`}>
         {teams.map((team, i) => (
           <div key={i} className={`min-w-0 rounded-md py-2 text-sm font-bold ${MATCH_TEAM_COLOR_CLASSES[team.color].bg} ${MATCH_TEAM_COLOR_CLASSES[team.color].text}`}>
@@ -369,17 +370,26 @@ export function HandicapComparison({ teams, players, standings }: {
                 {groups.map((group, i) => {
                   const item = group[index];
                   if (!item) return <span key={i} className="self-center text-xs text-(--muted)">Sin rival</span>;
+                  const playerId = item.playerId;
+                  const nameStyle = `inline-block max-w-full break-words px-1 py-1 font-semibold underline decoration-dotted underline-offset-2 hover:text-white ${MATCH_TEAM_COLOR_CLASSES[teams[i].color].text}`;
                   return (
-                    <details key={item.row.id} className="min-w-0 rounded-md bg-black/20 p-1 text-xs">
-                      <summary className="cursor-pointer break-words font-semibold">
-                        <span className={MATCH_TEAM_COLOR_CLASSES[teams[i].color].text}>{item.row.name}</span>
-                        <br /><HandicapStars value={item.value} />
-                      </summary>
-                      <p className="mt-1 text-(--muted)">Base {item.base}</p>
-                      {item.form ? (
-                        <p className="text-(--muted)">Histórico {starsText(item.form.historical)} ({item.form.games} PJ)<br />Reciente {starsText(item.form.recent)}</p>
-                      ) : <p className="text-(--muted)">Sin historial</p>}
-                    </details>
+                    <div key={item.row.id} className="min-w-0 rounded-md bg-black/20 p-1 text-xs">
+                      {!playerId ? item.row.name : onEditPlayer ? (
+                        <button type="button" className={nameStyle} aria-label={`Editar ficha de ${item.row.name}`}
+                          onClick={() => onEditPlayer(playerId)}>{item.row.name}</button>
+                      ) : (
+                        <Link href={`/players/${playerId}`} className={nameStyle}>{item.row.name}</Link>
+                      )}
+                      <details>
+                        <summary className="cursor-pointer py-1" aria-label={`Cálculo de ${item.row.name}, ${starsText(item.value)} de 5 estrellas`}>
+                          <HandicapStars value={item.value} />
+                        </summary>
+                        <p className="mt-1 text-(--muted)">Base {item.base}</p>
+                        {item.form ? (
+                          <p className="text-(--muted)">Histórico {starsText(item.form.historical)} ({item.form.games} PJ)<br />Reciente {starsText(item.form.recent)}</p>
+                        ) : <p className="text-(--muted)">Sin historial</p>}
+                      </details>
+                    </div>
                   );
                 })}
               </div>

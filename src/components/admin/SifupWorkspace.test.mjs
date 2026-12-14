@@ -18,6 +18,7 @@ vm.runInThisContext(`(function(require,module,exports){${compiled}\n})`)((name) 
   if (name === '@/lib/store') return require('../../lib/store.ts');
   if (name === '@/lib/standings') return require('../../lib/standings.ts');
   if (name === '@/lib/sifup-constants') return require('../../lib/sifup-constants.ts');
+  if (name === 'next/link') return { default: 'a' };
   if (name.startsWith('react')) return require(name);
   return {};
 }, loaded, loaded.exports);
@@ -163,6 +164,10 @@ test('comparison uses actual sides, strongest first, with gaps for missing rival
   players[2].positionProfile = { position: 'Defensa', levels: { Defensa: 4 } };
   const teams = [{ name: 'Rojo', color: 'red', rows: rows.slice(0, 2) }, { name: 'Amarillo', color: 'gold', rows: [rows[2]] }];
   const html = renderToStaticMarkup(HandicapComparison({ teams, players, standings }));
+  assert.match(html, /href="\/players\/player-0"/);
+  assert.doesNotMatch(html, /Editar ficha de/);
+  const editable = renderToStaticMarkup(HandicapComparison({ teams, players, standings, onEditPlayer() {} }));
+  assert.match(editable, /Editar ficha de Jugador 1.*<\/button><details><summary[^>]*Cálculo de Jugador 1/);
   assert.match(html, /Jugador 1 del duelo/);
   assert.match(html, /Jugador 2 del duelo/);
   assert.match(html, /3,5 de 5 estrellas/);
