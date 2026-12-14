@@ -21,7 +21,7 @@ vm.runInThisContext(`(function(require,module,exports){${compiled}\n})`)((name) 
   if (name.startsWith('react')) return require(name);
   return {};
 }, loaded, loaded.exports);
-const { NewMatchTeamSuggestion } = loaded.exports;
+const { NewMatchTeamSuggestion, PositionFields } = loaded.exports;
 
 test('shared modal uses an opaque surface and sticky header without changing the backdrop', () => {
   const modal = source.slice(source.indexOf('export function Modal('), source.indexOf('export function NewMatchTeamSuggestion'));
@@ -109,6 +109,20 @@ test('royal splits three keepers and three defenders even with tied rankings', (
     assert.equal(new Set(ranked.filter(x => x.position === role).map(x => x.suggestedTeamIndex)).size, 3);
   }
   assert.deepEqual([0, 1, 2].map(i => ranked.filter(x => x.suggestedTeamIndex === i).length).sort(), [4, 5, 5]);
+});
+
+test('checkboxes keep multiple roles and use the selected matchup level', () => {
+  const { players, rows, standings } = fixture();
+  players[0].positionProfile = { position: 'Mediocampista', levels: { Mediocampista: 4 } };
+  players[1].positionProfile = { position: 'Defensa', roles: ['Defensa', 'Mediocampista'], levels: { Defensa: 1, Mediocampista: 5 } };
+  const html = renderToStaticMarkup(PositionFields({ player: players[1], onChange() {} }));
+  assert.equal(html.match(/type="checkbox"/g).length, 5);
+  assert.equal(html.match(/checked=""/g).length, 2);
+  const ranked = buildRankedTeamRows(rows, players, standings);
+  assert.equal(ranked[1].index, 1);
+  assert.equal(ranked[1].position, 'Mediocampista');
+  assert.equal(ranked[1].handicap, 5);
+  assert.equal(players[1].positionProfile.position, 'Defensa');
 });
 
 test('unranked keeper uses zero base points; bench and out never enter the draw', () => {

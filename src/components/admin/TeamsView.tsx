@@ -8,7 +8,7 @@ import { Save, Shield, Sparkles } from "lucide-react";
 import { Button, Card, NewMatchTeamSuggestion, PageTitle, RoyalTeamRoster, useSifupData, type InitialDataProps } from "./ui";
 import { saveMatchDetailAction, saveMatchTeamsAction } from "@/app/actions";
 import { squadTargetFor } from "@/lib/sifup-constants";
-import { teamHandicap, comparePositions, handicapFor, positionFor, applyBalancedRoyalTeams, applyBalancedTeams, buildStandingsMap, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
+import { playersForLineup, teamHandicap, comparePositions, handicapFor, positionFor, applyBalancedRoyalTeams, applyBalancedTeams, buildStandingsMap, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
 import { playerForMatchRow, sortByWhatsappOrder, whatsappOrderFor } from "@/lib/store";
 import type { AttendanceStatus, MatchPlayer, MatchTeam, Player, Team } from "@/lib/types";
 
@@ -26,6 +26,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
   const canAssign = canMatches && currentMatch.status === "roster_locked";
 
   const standings = buildStandingsMap(data);
+  const lineup = playersForLineup(rows, data.players, standings, currentMatch.matchFormat === "rey_de_la_cancha" ? 3 : 2);
 
   if (currentMatch.matchFormat === "rey_de_la_cancha") {
     const matchTeams = data.matchTeams.filter((team) => team.matchId === currentMatch.id).sort((a, b) => a.seq - b.seq);
@@ -48,7 +49,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
       setRows((current) => applyBalancedRoyalTeams(current, data.players, standings, teamIds));
     }
 
-    const unassignedRows = rows.filter((row) => row.attendanceStatus === "confirmed" && !matchTeams.some((team) => team.id === row.teamId)).sort((a, b) => comparePositions(playerForMatchRow(a, data.players), playerForMatchRow(b, data.players)));
+    const unassignedRows = rows.filter((row) => row.attendanceStatus === "confirmed" && !matchTeams.some((team) => team.id === row.teamId)).sort((a, b) => comparePositions(playerForMatchRow(a, lineup), playerForMatchRow(b, lineup)));
 
     function saveRoyalRoster() {
       setError("");
@@ -99,7 +100,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             <h2 className="text-sm font-bold text-white">Sin equipo ({unassignedRows.length})</h2>
             <ul className="space-y-1.5">
               {unassignedRows.map((row) => {
-                const player = playerForMatchRow(row, data.players);
+                const player = playerForMatchRow(row, lineup);
                 return (
                   <li key={row.id} className="flex items-center justify-between gap-2 rounded border border-white/10 bg-black/10 px-2 py-1.5">
                     <span className="truncate text-sm font-semibold text-white">
@@ -123,7 +124,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             </ul>
           </Card>
         ) : null}
-        <RoyalTeamRoster teams={matchTeams} rows={rows} players={data.players} standings={standings} isAdmin={canAssign} onRenameTeam={renameRoyalTeam} onAssignTeam={assignRoyalTeam} />
+        <RoyalTeamRoster teams={matchTeams} rows={rows} players={lineup} standings={standings} isAdmin={canAssign} onRenameTeam={renameRoyalTeam} onAssignTeam={assignRoyalTeam} />
       </>
     );
   }
@@ -141,11 +142,11 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
 
   const pointsA = teamA.reduce((sum, row) => sum + (standingForMatchRow(row, data.players, standings)?.points ?? 0), 0);
   const pointsB = teamB.reduce((sum, row) => sum + (standingForMatchRow(row, data.players, standings)?.points ?? 0), 0);
-  const handicapA = teamHandicap(teamA, data.players);
-  const handicapB = teamHandicap(teamB, data.players);
+  const handicapA = teamHandicap(teamA, lineup);
+  const handicapB = teamHandicap(teamB, lineup);
   const pointsDifference = Math.abs(pointsA - pointsB);
   const sortByPosition = (teamRows: MatchPlayer[]) => [...teamRows].sort((left, right) => {
-    const byPosition = comparePositions(playerForMatchRow(left, data.players), playerForMatchRow(right, data.players));
+    const byPosition = comparePositions(playerForMatchRow(left, lineup), playerForMatchRow(right, lineup));
     if (byPosition) return byPosition;
     const leftIsGalleta = left.attendanceStatus === "galleta" || left.attendanceStatus === "waitlist";
     const rightIsGalleta = right.attendanceStatus === "galleta" || right.attendanceStatus === "waitlist";
@@ -248,7 +249,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             </div>
             <div className="space-y-1.5">
               {sortedTeamA.map((row) => (
-                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={data.players} standings={standings} disabled={!canAssign} />
+                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={lineup} standings={standings} disabled={!canAssign} />
               ))}
               {teamA.length === 0 ? <p className="text-sm text-(--muted) italic">Sin jugadores asignados</p> : null}
             </div>
@@ -261,7 +262,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             </div>
             <div className="space-y-1.5">
               {sortedTeamB.map((row) => (
-                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={data.players} standings={standings} disabled={!canAssign} />
+                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={lineup} standings={standings} disabled={!canAssign} />
               ))}
               {teamB.length === 0 ? <p className="text-sm text-(--muted) italic">Sin jugadores asignados</p> : null}
             </div>
@@ -274,7 +275,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             </div>
             <div className="space-y-1.5">
               {sortedUnassigned.map((row) => (
-                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={data.players} standings={standings} disabled={!canAssign} />
+                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={lineup} standings={standings} disabled={!canAssign} />
               ))}
               {unassigned.length === 0 ? <p className="rounded-md border border-(--green)/25 bg-(--green)/10 px-3 py-2 text-sm font-semibold text-(--green)">Todos los jugadores están asignados.</p> : null}
             </div>

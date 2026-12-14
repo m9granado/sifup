@@ -2,14 +2,26 @@ import { DRAW_POINTS, LOSS_POINTS, STANDINGS_WINDOW, WIN_POINTS } from "./sifup-
 import { matchRowBelongsToPlayer, playerForMatchRow, whatsappOrderFor } from "./store";
 import type { Match, MatchPlayer, MatchResult, MatchTeam, Player, SifupData, Team } from "./types";
 
-import { positions } from "./types";
+import { positions, type Position } from "./types";
+
+export const playingRoles = positions.filter(p => p !== "Todas");
 
 export function positionFor(player?: Player) {
   return player?.positionProfile?.position ?? (player?.isGoalkeeper ? "Arquero" : "Todas");
 }
 
-export function handicapFor(player?: Player) {
-  return player?.positionProfile?.levels[positionFor(player)] ?? player?.skillLevel ?? 3;
+export function rolesFor(player?: Player): Position[] {
+  const position = positionFor(player);
+  return player?.positionProfile?.roles ?? (position === "Todas" ? [] : [position]);
+}
+
+export function roleLabel(player?: Player) {
+  const roles = rolesFor(player);
+  return roles.length === 4 ? "Todas" : roles.join(" / ") || "Sin definir";
+}
+
+export function handicapFor(player?: Player, position = positionFor(player)) {
+  return player?.positionProfile?.levels[position] ?? player?.skillLevel ?? 3;
 }
 
 export function comparePositions(a?: Player, b?: Player) {
@@ -228,7 +240,7 @@ function rankByPosition<T extends TeamAssignableRow, S extends NonNullable<Ranke
     .map((row, index) => {
       const standing = standingForMatchRow(row, players, standings);
       const player = playerForMatchRow(row, players);
-      return { row, index, standing, position: positionFor(player), handicap: handicapFor(player) };
+      return { row, index, standing, player, line: positionFor(player), position: positionFor(player), handicap: handicapFor(player) };
     })
     .filter((item) => item.row.attendanceStatus === "confirmed")
     .sort((a, b) => b.handicap - a.handicap
@@ -238,21 +250,49 @@ function rankByPosition<T extends TeamAssignableRow, S extends NonNullable<Ranke
       || a.row.name.localeCompare(b.row.name));
 
   // Complete short groups with a versatile player before crossing two different lines.
-  const flexible = mapped.filter(item => item.position === "Todas");
+  const flexible = mapped.filter(item => item.position === "Todas" || (item.position !== "Arquero" && rolesFor(item.player).length > 1));
+  const specialists = mapped.filter(item => !flexible.includes(item));
   const paired: typeof mapped = [];
   const singles: typeof mapped = [];
   for (const position of positions) {
     if (position === "Todas") continue;
-    const group = mapped.filter(item => item.position === position);
+    const group = specialists.filter(item => item.position === position);
     while (group.length % size && flexible.length) {
       const last = group[group.length - 1];
-      const closest = flexible.reduce((a, b) =>
-        Math.abs(a.handicap - last.handicap) <= Math.abs(b.handicap - last.handicap) ? a : b);
-      group.push(...flexible.splice(flexible.indexOf(closest), 1));
+      const eligible = flexible.filter(item => rolesFor(item.player).includes(position));
+      const candidates = eligible.length ? eligible : flexible.filter(item => !rolesFor(item.player).length);
+      if (!candidates.length) break;
+      const distance = (item: typeof last) => Math.abs(handicapFor(item.player, position) - last.handicap);
+      const closest = candidates.reduce((a, b) => distance(a) <= distance(b) ? a : b);
+      flexible.splice(flexible.indexOf(closest), 1);
+      // Unclassified players remain unclassified, including when facing a keeper.
+      if (rolesFor(closest.player).length) {
+        closest.position = position;
+        closest.handicap = handicapFor(closest.player, position);
+        closest.line = position;
+      }
+      group.push({ ...closest, line: position });
     }
     if (group.length % size) singles.push(...group.splice(-(group.length % size)));
     paired.push(...group);
   }
+  // Spread remaining multi-position players across lines in complete groups.
+  let added = true;
+  while (added) {
+    added = false;
+    for (const position of playingRoles) {
+      if (position === "Arquero" && (specialists.some(item => item.position === position) || paired.some(item => item.position === position))) continue;
+      const available = flexible.filter(item => rolesFor(item.player).includes(position))
+        .sort((a, b) => handicapFor(b.player, position) - handicapFor(a.player, position));
+      if (available.length < size) continue;
+      for (const item of available.slice(0, size)) {
+        flexible.splice(flexible.indexOf(item), 1);
+        paired.push({ ...item, line: position, position, handicap: handicapFor(item.player, position) });
+      }
+      added = true;
+    }
+  }
+  paired.sort((a, b) => positions.indexOf(a.line) - positions.indexOf(b.line));
   // Assign a short goalkeeper group last for equal team sizes, but display it first.
   const keeperGroup = singles[0]?.position === "Arquero";
   if (keeperGroup && singles.length >= size) paired.unshift(...singles.splice(0, size));
@@ -272,6 +312,15 @@ function rankByPosition<T extends TeamAssignableRow, S extends NonNullable<Ranke
   });
   if (shortKeeperGroup) ranked.unshift(...ranked.splice(paired.length));
   return ranked;
+}
+
+export function playersForLineup(rows: MatchPlayer[], players: Player[], standings: Map<string, PlayerStanding>, size: 2 | 3) {
+  const assigned = new Map(rankByPosition(rows, players, standings, size).map(item => [item.player?.id, item.position]));
+  return players.map(player => {
+    const position = assigned.get(player.id);
+    if (!position || !player.positionProfile || position === positionFor(player)) return player;
+    return { ...player, isGoalkeeper: position === "Arquero", positionProfile: { ...player.positionProfile, position } };
+  });
 }
 
 export function buildRankedTeamRows<T extends TeamAssignableRow>(

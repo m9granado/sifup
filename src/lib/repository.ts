@@ -651,8 +651,12 @@ export async function setMatchPlayerPaymentStatus(rowId: string, status: "paid" 
 function parsePositionProfile(profile: Player["positionProfile"]) {
   return z.object({
     position: z.enum(positions),
+    roles: z.array(z.enum(positions).exclude(["Todas"])).max(4).optional(),
     levels: z.partialRecord(z.enum(positions), z.number().int().min(1).max(5)),
-  }).parse(profile);
+  }).refine(({ roles, position }) => !roles || (
+    new Set(roles).size === roles.length &&
+    position === (roles.length === 4 ? "Todas" : roles[0] ?? "Todas")
+  )).parse(profile);
 }
 
 export async function savePosition(id: string, input: Player["positionProfile"]) {

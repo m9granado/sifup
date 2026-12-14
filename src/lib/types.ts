@@ -60,7 +60,7 @@ export const positions = ["Arquero", "Defensa", "Mediocampista", "Delantero", "T
 export type Position = typeof positions[number];
 
 export type Player = {
-  positionProfile?: { position: Position; levels: Partial<Record<Position, Player["skillLevel"]>> };
+  positionProfile?: { position: Position; roles?: Position[]; levels: Partial<Record<Position, Player["skillLevel"]>> };
   id: string;
   name: string;
   nickname: string;

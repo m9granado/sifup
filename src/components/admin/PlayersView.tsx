@@ -9,7 +9,7 @@ import { AdminOnlyNotice, Button, Card, Input, Modal, PageTitle, PaymentBadge, P
 import { removePlayerLoginAction, saveMonthlyPaymentAction, savePlayerAction, savePlayerLoginAction, setMatchPlayerPaymentStatusAction, type PlayerLoginInput } from "@/app/actions";
 import type { PlayerLogin } from "@/lib/auth";
 import { todayInSantiago } from "@/lib/sifup-date";
-import { positionFor, handicapFor, buildStandingsMap, computePlayerStats, pointsForMatchRow } from "@/lib/standings";
+import { roleLabel, handicapFor, buildStandingsMap, computePlayerStats, pointsForMatchRow } from "@/lib/standings";
 import { currentMonthKey, formatCurrency, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, newPlayerId, syncSavedPlayer, upsertMonthlyPayment, upsertPlayer } from "@/lib/store";
 import type { Match, MatchPlayer, MatchResult, MonthlyPayment, Player, SifupData } from "@/lib/types";
 
@@ -113,7 +113,7 @@ function PlayerDirectoryTable({ players, data, month, isAdmin, onEdit }: { playe
   });
   const sortedRows = [...rows].sort((left, right) => {
     const value = (row: typeof rows[number]) => {
-      if (sort.key === "position") return positionFor(row.player);
+      if (sort.key === "position") return roleLabel(row.player);
       if (sort.key === "name") return row.player.name;
       if (sort.key === "plan") return row.isMonthly ? "monthly" : "perMatch";
       if (sort.key === "nickname") return row.player.nickname;
@@ -156,7 +156,7 @@ function PlayerDirectoryTable({ players, data, month, isAdmin, onEdit }: { playe
           {sortedRows.map(({ player, isMonthly, payment, debt, history, played, points }) => {
             const whatsapp = whatsappHref(player.phone);
             return <tr key={player.id} className="border-b border-(--border) last:border-0 hover:bg-white/[0.04]">
-              <td className="px-3 py-2 text-center text-xs font-bold">{player.isGoalkeeper ? "🧤 " : ""}{positionFor(player)} · H {handicapFor(player)}/5</td>
+              <td className="px-3 py-2 text-center text-xs font-bold">{player.isGoalkeeper ? "🧤 " : ""}{roleLabel(player)} · H {handicapFor(player)}/5</td>
               <td className="px-3 py-3 font-bold text-white"><Link href={`/players/${player.id}`} className="hover:underline">{player.name}</Link></td>
               {canViewFinances ? <td className="px-3 py-3 text-center text-xs font-bold text-(--muted)">{isMonthly ? "Oficial" : "Galleta"}</td> : null}
               <td className="px-3 py-3 text-(--muted)">{player.nickname || "Sin pseudónimo"}</td>

@@ -11,7 +11,7 @@ import { matchStatusLabels } from "@/lib/matches-overview";
 import { waitlistCapacityLabel } from "@/lib/match-detail-ux";
 import { monthKey, weekLabel } from "@/lib/sifup-date";
 import { LOSS_POINTS, MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_DEFAULT_COLORS, PER_MATCH_AMOUNT, ROYAL_GAME_TIME_LIMIT_MIN, ROYAL_GOAL_DIFF_TO_WIN, TEAM_NAME, WIN_POINTS, squadTargetFor } from "@/lib/sifup-constants";
-import { comparePositions, handicapFor, positionFor, applyBalancedRoyalTeams, buildStandingsMap, rankingMatches, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
+import { playersForLineup, rolesFor, roleLabel, comparePositions, handicapFor, positionFor, applyBalancedRoyalTeams, buildStandingsMap, rankingMatches, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
 import { adjacentMatches, findPlayerByAlias, formatCurrency, isMonthlyMatchRow, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, newId, newPlayerId, playerForMatchRow, replaceMatchPlayers, rosterCloseProposal, rosterWaitlistRows, sortByWhatsappOrder, sortRowsMonthlyFirst, summarizeMatch, upsertMatch, upsertPlayer, upsertResult, whatsappOrderFor, type RosterCloseChoice, type RosterCloseProposal, type RosterCloseResult } from "@/lib/store";
 import { downloadTeamsChallengeImage, type FormResult } from "@/lib/teams-image";
 import { matchSummaryMessage, royalTeamsMessage, teamsMessage } from "@/lib/whatsapp";
@@ -206,7 +206,7 @@ function UnifiedRosterRow({
               🧤 ARQ
             </span>
           ) : null}
-          {player && !isArq ? <span className="text-xs text-(--muted)">{positionFor(player)}</span> : null}
+          {player && !isArq ? <span className="text-xs text-(--muted)">{roleLabel(player)}</span> : null}
           {isMonthly === undefined ? null : isMonthly ? (
             <span className="inline-flex items-center rounded bg-(--cyan)/15 px-1 py-0.5 text-[8px] font-black text-(--cyan) uppercase tracking-wider">
               Mensual
@@ -973,7 +973,7 @@ function AddPlayerModal({
   const [role, setRole] = useState("");
   const normalizedQuery = query.trim().toLocaleLowerCase("es-CL");
   const filteredCandidates = [...candidates].sort(comparePositions).filter((player) => (
-    (!role || positionFor(player) === role || (role !== "Arquero" && positionFor(player) === "Todas")) &&
+    (!role || roleLabel(player) === "Todas" || rolesFor(player).some(p => p === role)) &&
     (!normalizedQuery || `${player.name} ${player.nickname}`.toLocaleLowerCase("es-CL").includes(normalizedQuery))
   ));
   return (
@@ -995,7 +995,7 @@ function AddPlayerModal({
                 onClick={() => onAddExisting(player)}
                 className="flex w-full items-center justify-between rounded-md border border-(--border) px-3 py-2 text-left text-sm hover:bg-white/[0.04]"
               >
-                <span className="font-medium text-white">{player.name} · {positionFor(player)} · H {handicapFor(player)}/5</span>
+                <span className="font-medium text-white">{player.name} · {roleLabel(player)} · H {handicapFor(player)}/5</span>
                 <Plus size={16} className="text-(--muted)" />
               </button>
             ))}
@@ -1196,7 +1196,7 @@ function playerFormForImage(row: MatchPlayer, data: SifupData): FormResult[] {
 }
 
 function TeamsMatchupCard({ match, rows, data, standings }: { match: Match; rows: MatchPlayer[]; data: SifupData; standings: Map<string, PlayerStanding> }) {
-  const players = data.players;
+  const players = playersForLineup(rows, data.players, standings, 2);
   const [isExporting, setIsExporting] = useState(false);
   const byPosition = (a: MatchPlayer, b: MatchPlayer) =>
     comparePositions(playerForMatchRow(a, players), playerForMatchRow(b, players)) ||
@@ -1715,7 +1715,7 @@ function RoyalNightPanel({
         <p className="text-xs font-black uppercase tracking-wide text-(--muted)">Rey de la Cancha</p>
         <h2 className="mt-1 text-xl font-black text-white">Equipos</h2>
       </div>
-      <RoyalTeamRoster teams={teams} rows={rows} players={players} standings={standings} isAdmin={false} onRenameTeam={() => {}} onAssignTeam={() => {}} />
+      <RoyalTeamRoster teams={teams} rows={rows} players={playersForLineup(rows, players, standings, 3)} standings={standings} isAdmin={false} onRenameTeam={() => {}} onAssignTeam={() => {}} />
 
       {error ? <p className="rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
 
@@ -2293,7 +2293,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
                     <button key={row.id} type="button" onClick={() => { setPositionDraft(player); setPositionError(""); }}
                       className="rounded-md border border-(--border) px-3 py-2 text-left text-sm hover:border-(--green)">
                       <Pencil size={12} className="mr-1 inline" />{row.name}
-                      <span className="block text-xs text-(--gold)">{positionFor(player)} · H {handicapFor(player)}/5</span>
+                      <span className="block text-xs text-(--gold)">{roleLabel(player)} · H {handicapFor(player)}/5</span>
                     </button>
                   );
                 })}

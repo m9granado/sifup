@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useId, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Clipboard, MessageCircle, Save, Shield, X } from "lucide-react";
 import { mergePlayersAction, setMonthlyRosterAction } from "@/app/actions";
-import { positions, type Position } from "@/lib/types";
-import { comparePositions, handicapFor, teamHandicap, buildRankedTeamRows, positionFor, standingForMatchRow, type PlayerStanding, type TeamAssignableRow } from "@/lib/standings";
+import { type Position } from "@/lib/types";
+import { comparePositions, handicapFor, playingRoles, rolesFor, teamHandicap, buildRankedTeamRows, positionFor, standingForMatchRow, type PlayerStanding, type TeamAssignableRow } from "@/lib/standings";
 import { formatCurrency, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, planRosterChange, playerForMatchRow, upsertMonthlyPayment, type RosterChangePlan } from "@/lib/store";
 import { MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_COLOR_LABEL, PAYMENT_STATUS_LABEL, TEAM_NAME } from "@/lib/sifup-constants";
 import type { MatchPlayer, MatchTeam, MatchTeamColor, PaymentStatus, Player, SifupData } from "@/lib/types";
@@ -435,31 +435,43 @@ export function RoyalTeamRoster({
 
 
 export function PositionFields({ player, onChange }: { player: Player; onChange: (player: Player) => void }) {
-  const position = positionFor(player);
+  const roles = rolesFor(player);
   const levels = player.positionProfile?.levels ?? {};
-  const style = "mt-1 block h-10 w-full rounded-md border border-(--border) bg-(--panel-strong) px-2 text-white";
+  const all = roles.length === playingRoles.length;
+  function update(selected: Position[], nextLevels = levels) {
+    const ordered = playingRoles.filter(p => selected.includes(p));
+    const position = ordered.length === 4 ? "Todas" : ordered[0] ?? "Todas";
+    onChange({ ...player, isGoalkeeper: position === "Arquero", positionProfile: { position, roles: ordered, levels: nextLevels } });
+  }
   return (
-    <fieldset className="grid grid-cols-2 gap-2 text-sm text-(--muted)">
-      <label>Posición habitual
-        <select className={style} value={position} onChange={event => {
-          const next = event.target.value as Position;
-          onChange({ ...player, isGoalkeeper: next === "Arquero", positionProfile: { position: next, levels } });
-        }}>
-          {positions.map(p => <option key={p}>{p}</option>)}
-        </select>
+    <fieldset className="space-y-2 text-sm text-white">
+      <legend className="font-bold">Posiciones y hándicap</legend>
+      {playingRoles.map(role => (
+        <div key={role} className="flex min-h-10 items-center justify-between gap-2 border-b border-white/10">
+          <label className="flex flex-1 items-center gap-2 py-2">
+            <input type="checkbox" className="size-4 accent-(--green)" checked={roles.includes(role)}
+              onChange={e => update(e.target.checked ? [...roles, role] : roles.filter(p => p !== role))} />
+            {role}
+          </label>
+          {roles.includes(role) && (
+            <select aria-label={`Hándicap de ${role}`} className="h-9 rounded-md bg-(--panel-strong) px-2" value={levels[role] ?? ""}
+              onChange={e => {
+                const next = { ...levels };
+                if (e.target.value) next[role] = Number(e.target.value) as Player["skillLevel"];
+                else delete next[role];
+                update(roles, next);
+              }}>
+              <option value="">General ({player.skillLevel ?? 3})</option>
+              {[1, 2, 3, 4, 5].map(n => <option key={n}>{n}</option>)}
+            </select>
+          )}
+        </div>
+      ))}
+      <label className="flex items-center gap-2 py-2 font-bold">
+        <input type="checkbox" className="size-4 accent-(--green)" checked={all} onChange={e => update(e.target.checked ? playingRoles : [])} />
+        Todas
       </label>
-      <label>Hándicap
-        <select className={style} value={levels[position] ?? ""} onChange={event => {
-          const next = { ...levels };
-          if (event.target.value) next[position] = Number(event.target.value) as Player["skillLevel"];
-          else delete next[position];
-          onChange({ ...player, positionProfile: { position, levels: next } });
-        }}>
-          <option value="">General ({player.skillLevel ?? 3})</option>
-          {[1, 2, 3, 4, 5].map(n => <option key={n}>{n}</option>)}
-        </select>
-      </label>
-      <p className="col-span-2 text-xs">1 es inicial y 5 es avanzado. Cada posición conserva su nivel. La posición elegida se aplica a todos los partidos.</p>
+      <p className="text-xs text-(--muted)">Puedes marcar varias. Cada posición conserva su nivel de 1 (inicial) a 5 (avanzado) en todos los partidos. Sin marcas se usa el nivel general.</p>
     </fieldset>
   );
 }
