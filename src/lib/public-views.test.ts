@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { matchSummaryMessage, teamsMessage } from "./whatsapp";
-import { downloadStandingsImage } from "./teams-image";
+import { buildTeamsCanvas, downloadStandingsImage } from "./teams-image";
 import type { Match, MatchPlayer } from "./types";
 
 const match = { id: "m", date: "2026-06-30", time: "21:00", location: "Cancha", status: "confirmed", totalCost: 0, monthKey: "2026-06", weekLabel: "", courtCost: 0, courtPrepaid: false, notes: "", matchFormat: "clasico", createdAt: "", updatedAt: "" } as Match;
@@ -19,6 +19,31 @@ test("resúmenes públicos no infieren galletas por falta de finanzas", () => {
   assert.doesNotMatch(teamsMessage(publicMatch, rows, [], []), /🍪/u);
   assert.match(matchSummaryMessage(match, rows, [], []), /🍪/u);
   assert.match(teamsMessage(match, rows, [], []), /🍪/u);
+});
+
+test("la imagen de equipos alinea posiciones con filas desiguales y omite el hándicap", () => {
+  const labels = new Map<string, number>();
+  const context = new Proxy({
+    createLinearGradient: () => ({ addColorStop() {} }),
+    measureText: (text: string) => ({ width: text.length * 12 }),
+    fillText: (text: string, _x: number, y: number) => labels.set(text, y),
+  }, { get(target, property) { return Reflect.get(target, property) ?? (() => {}); } });
+  const previous = globalThis.document;
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: () => ({ getContext: () => context }) } });
+  try {
+    const player = { name: "Ana", position: "Delantero" as const, points: 3, form: [] };
+    const canvas = buildTeamsCanvas({
+      matchLabel: "Martes", location: "Cancha", teamAName: "Rojo", teamBName: "Amarillo", pointsA: 6, pointsB: 3,
+      teamAPlayers: [player, { ...player, position: "Arquero", name: "Ari" }],
+      teamBPlayers: [{ ...player, name: "Cris" }],
+    });
+    assert.ok(labels.get("ARQUERO")! < labels.get("Ari")! && labels.get("Ari")! < labels.get("DELANTERO")!);
+    assert.equal(labels.get("Ana"), labels.get("Cris"));
+    assert.ok(labels.get("Cris")! < canvas.height);
+    assert.doesNotMatch([...labels.keys()].join(" "), /★|hándicap|DEFENSA/i);
+  } finally {
+    Object.defineProperty(globalThis, "document", { configurable: true, value: previous });
+  }
 });
 
 test("imagen pública de ranking no etiqueta un plan desconocido", async () => {

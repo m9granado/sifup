@@ -1183,7 +1183,7 @@ function RoyalHeroTeams({ teams, rows, players, standings }: { teams: MatchTeam[
   );
 }
 
-const WEEKDAY_NAMES_FULL = ["Domingo", "Lunes", "Martes", "Miercoles", "Jueves", "Viernes", "Sabado"];
+const WEEKDAY_NAMES_FULL = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
 const MONTH_NAMES_FULL = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 
 function matchImageDateLabel(match: Match) {
@@ -1191,7 +1191,7 @@ function matchImageDateLabel(match: Match) {
   const weekday = WEEKDAY_NAMES_FULL[parsed.getDay()] ?? "";
   const month = MONTH_NAMES_FULL[parsed.getMonth()] ?? "";
   const timeFormatted = match.time.length <= 2 ? `${match.time.padStart(2, "0")}:00` : match.time.slice(0, 5);
-  return `${weekday} ${parsed.getDate()} ${month} · ${timeFormatted} hrs`;
+  return `${weekday} ${parsed.getDate()} de ${month.toLowerCase()} · ${timeFormatted} h`;
 }
 
 function playerFormForImage(row: MatchPlayer, data: SifupData): FormResult[] {
@@ -1222,6 +1222,16 @@ function TeamsMatchupCard({ match, rows, data, standings }: { match: Match; rows
   const pointsA = teamRankingTotal(rows, players, standings, "A");
   const pointsB = teamRankingTotal(rows, players, standings, "B");
 
+  function imagePlayer(row: MatchPlayer) {
+    const player = playerForMatchRow(row, players);
+    return {
+      name: player?.name ?? row.name,
+      position: lineupRole(player),
+      points: standingForMatchRow(row, players, standings)?.points ?? 0,
+      form: playerFormForImage(row, data),
+    } as const;
+  }
+
   async function handleExport() {
     setIsExporting(true);
     try {
@@ -1231,18 +1241,8 @@ function TeamsMatchupCard({ match, rows, data, standings }: { match: Match; rows
           location: match.location,
           teamAName: "Equipo Rojo",
           teamBName: "Equipo Amarillo",
-          teamAPlayers: teamA.map((row) => ({
-            name: playerForMatchRow(row, players)?.name ?? row.name,
-            isGoalkeeper: playerForMatchRow(row, players)?.isGoalkeeper === true,
-            points: standingForMatchRow(row, players, standings)?.points ?? 0,
-            form: playerFormForImage(row, data),
-          })),
-          teamBPlayers: teamB.map((row) => ({
-            name: playerForMatchRow(row, players)?.name ?? row.name,
-            isGoalkeeper: playerForMatchRow(row, players)?.isGoalkeeper === true,
-            points: standingForMatchRow(row, players, standings)?.points ?? 0,
-            form: playerFormForImage(row, data),
-          })),
+          teamAPlayers: teamA.map(imagePlayer),
+          teamBPlayers: teamB.map(imagePlayer),
           pointsA,
           pointsB,
         },
@@ -1305,7 +1305,6 @@ function TeamMatchupPanel({
       <p className="mt-1 text-xs font-bold uppercase text-(--muted)">jugadores · {points} pts</p>
       <div className={`mt-4 space-y-2.5 border-t pt-3 ${dividerClass}`}>
         {rows.map((row) => {
-          const isArq = playerForMatchRow(row, players)?.isGoalkeeper === true;
           const player = playerForMatchRow(row, players);
           const form = playerFormForImage(row, data);
           return (
@@ -1313,12 +1312,7 @@ function TeamMatchupPanel({
               <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
                 <span className="truncate text-sm font-bold text-white">{row.name}</span>
-                <span className="text-xs text-(--muted)">{lineupRole(player)} · <HandicapStars value={handicapFor(player, standingForMatchRow(row, players, standings))} /></span>
-                {isArq ? (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[8px] font-black uppercase tracking-wider text-amber-500" title="Arquero">
-                    🧤
-                  </span>
-                ) : null}
+                <span className="text-xs text-(--muted)">{lineupRole(player)}</span>
               </span>
               <span className="flex shrink-0 items-center gap-2">
                 <span className="text-xs font-bold text-(--muted)">{standingForMatchRow(row, players, standings)?.points ?? 0} pts</span>

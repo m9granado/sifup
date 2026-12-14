@@ -29,7 +29,7 @@ export function handicapFor(player?: Player, standing?: { performance?: Performa
   return Math.round((60 * base + 25 * form.historical + 15 * form.recent) / 10) / 10;
 }
 
-export function lineupRole(player?: Player) {
+export function lineupRole(player?: Player): Position | "Sin definir" {
   return rolesFor(player).length ? positionFor(player) : "Sin definir";
 }
 
