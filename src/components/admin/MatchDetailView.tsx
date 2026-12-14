@@ -47,7 +47,7 @@ function sortRowsWithMonthlyLast(rows: MatchPlayer[], players: Player[], monthKe
 }
 
 
-type MatchPlayerSortKey = "order" | "name" | "rank" | "points" | "played" | "wins" | "draws" | "losses" | "team";
+type MatchPlayerSortKey = "position" | "order" | "name" | "rank" | "points" | "played" | "wins" | "draws" | "losses" | "team";
 type FilterTab = "all" | "confirmed" | "waitlist" | "out" | "unanswered";
 
 type UnansweredPlayerItem = {
@@ -434,6 +434,7 @@ function UnifiedMatchRoster({
     return [...list].sort((left, right) => {
       const leftPlayer = playerForMatchRow(left, players);
       const rightPlayer = playerForMatchRow(right, players);
+      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer);
       const leftStanding = standingForMatchRow(left, players, standings);
       const rightStanding = standingForMatchRow(right, players, standings);
 
@@ -467,6 +468,7 @@ function UnifiedMatchRoster({
     }
 
     return [...list].sort((left, right) => {
+      if (sort.key === "position") return comparePositions(left.player, right.player);
       const value = (item: UnansweredPlayerItem) => {
         if (sort.key === "name") return item.player.name;
         if (sort.key === "team") return "";
@@ -511,6 +513,7 @@ function UnifiedMatchRoster({
     return [...list].sort((left, right) => {
       const leftPlayer = playerForMatchRow(left, players);
       const rightPlayer = playerForMatchRow(right, players);
+      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer);
       const leftStanding = standingForMatchRow(left, players, standings);
       const rightStanding = standingForMatchRow(right, players, standings);
 
@@ -547,6 +550,7 @@ function UnifiedMatchRoster({
     return [...list].sort((left, right) => {
       const leftPlayer = playerForMatchRow(left, players);
       const rightPlayer = playerForMatchRow(right, players);
+      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer);
       const leftStanding = standingForMatchRow(left, players, standings);
       const rightStanding = standingForMatchRow(right, players, standings);
 
@@ -647,6 +651,16 @@ function UnifiedMatchRoster({
               className="w-full rounded-md border border-(--border) bg-black/20 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder-(--muted) focus:border-(--green) focus:outline-none"
             />
           </div>
+          <label className="flex items-center gap-2 text-xs font-semibold text-(--muted)">
+            Ordenar por
+            <select value={sort.key} onChange={event => setSort({ key: event.target.value as MatchPlayerSortKey, direction: "asc" })}
+              className="h-9 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-sm text-white">
+              <option value="order">Predeterminado</option>
+              <option value="position">Posición</option>
+              {columns.slice(1).map(column => <option key={column.key} value={column.key}>{column.label}</option>)}
+              {teamsAssigned && <option value="team">Equipo</option>}
+            </select>
+          </label>
           {isAdmin && onAddPlayer ? (
             <Button variant="secondary" onClick={onAddPlayer}>
               <UserPlus size={16} />

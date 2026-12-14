@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
-import { buildRankedRoyalTeamRows, applyBalancedTeams, buildRankedTeamRows } from '../../lib/standings.ts';
+import { comparePositions, buildRankedRoyalTeamRows, applyBalancedTeams, buildRankedTeamRows } from '../../lib/standings.ts';
 
 const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL('./ui.tsx', import.meta.url), 'utf8');
@@ -123,6 +123,18 @@ test('checkboxes keep multiple roles and use the selected matchup level', () => 
   assert.equal(ranked[1].position, 'Mediocampista');
   assert.equal(ranked[1].handicap, 5);
   assert.equal(players[1].positionProfile.position, 'Defensa');
+});
+
+test('position order puts keepers first and unclassified players last without changing the roster', () => {
+  const { players, rows } = fixture([5]);
+  const before = structuredClone(rows);
+  const roles = ['Delantero', 'Mediocampista', 'Defensa', 'Todas'];
+  roles.forEach((position, i) => {
+    players[i].positionProfile = { position, roles: position === 'Todas' ? ['Arquero', ...roles.slice(0, 3)] : [position], levels: {} };
+  });
+  const ordered = rows.slice(0, 6).sort((a, b) => comparePositions(players[a.whatsappOrder - 1], players[b.whatsappOrder - 1]));
+  assert.deepEqual(ordered.map(row => row.whatsappOrder), [6, 3, 2, 1, 4, 5]);
+  assert.deepEqual(rows, before);
 });
 
 test('unranked keeper uses zero base points; bench and out never enter the draw', () => {

@@ -16,6 +16,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
   const { data, commit } = useSifupData(initialData);
   const match = data.matches.find((item) => item.id === id);
   const [rows, setRows] = useState(() => data.matchPlayers.filter((row) => row.matchId === id));
+  const [sort, setSort] = useState("position");
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState("");
   const router = useRouter();
@@ -27,6 +28,30 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
 
   const standings = buildStandingsMap(data);
   const lineup = playersForLineup(rows, data.players, standings, currentMatch.matchFormat === "rey_de_la_cancha" ? 3 : 2);
+
+  const orderControl = (
+    <label className="flex items-center gap-2 text-xs font-semibold text-(--muted)">
+      Ordenar por
+      <select value={sort} onChange={event => setSort(event.target.value)}
+        className="h-9 rounded-md border border-(--border) bg-(--panel-strong) px-2 text-sm text-white">
+        <option value="position">Posición</option>
+        <option value="rank">Ranking</option>
+        <option value="name">Nombre</option>
+        <option value="order">N.º WhatsApp</option>
+      </select>
+    </label>
+  );
+  function compareRows(left: MatchPlayer, right: MatchPlayer) {
+    if (sort === "name") return left.name.localeCompare(right.name, "es");
+    if (sort === "order") return whatsappOrderFor(left) - whatsappOrderFor(right);
+    if (sort === "position") {
+      const byPosition = comparePositions(playerForMatchRow(left, lineup), playerForMatchRow(right, lineup));
+      if (byPosition) return byPosition;
+    }
+    const rankA = standingForMatchRow(left, lineup, standings)?.rank ?? Infinity;
+    const rankB = standingForMatchRow(right, lineup, standings)?.rank ?? Infinity;
+    return rankA - rankB || whatsappOrderFor(left) - whatsappOrderFor(right) || left.name.localeCompare(right.name, "es");
+  }
 
   if (currentMatch.matchFormat === "rey_de_la_cancha") {
     const matchTeams = data.matchTeams.filter((team) => team.matchId === currentMatch.id).sort((a, b) => a.seq - b.seq);
@@ -49,7 +74,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
       setRows((current) => applyBalancedRoyalTeams(current, data.players, standings, teamIds));
     }
 
-    const unassignedRows = rows.filter((row) => row.attendanceStatus === "confirmed" && !matchTeams.some((team) => team.id === row.teamId)).sort((a, b) => comparePositions(playerForMatchRow(a, lineup), playerForMatchRow(b, lineup)));
+    const unassignedRows = rows.filter((row) => row.attendanceStatus === "confirmed" && !matchTeams.some((team) => team.id === row.teamId)).sort(compareRows);
 
     function saveRoyalRoster() {
       setError("");
@@ -90,6 +115,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
         {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--border) bg-white/[0.04] px-3 py-2">
           <p className="text-xs font-bold text-(--muted)">{unassignedRows.length > 0 ? `${unassignedRows.length} jugador(es) sin equipo` : "Todos los confirmados tienen equipo"}</p>
+          {orderControl}
           <Button variant="secondary" onClick={rebalanceRoyalTeams} disabled={isPending || !canAssign} className="h-8 px-2.5 text-xs">
             <Sparkles size={14} />
             Autoasignar por posición
@@ -124,7 +150,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             </ul>
           </Card>
         ) : null}
-        <RoyalTeamRoster teams={matchTeams} rows={rows} players={lineup} standings={standings} isAdmin={canAssign} onRenameTeam={renameRoyalTeam} onAssignTeam={assignRoyalTeam} />
+        <RoyalTeamRoster compareRows={compareRows} teams={matchTeams} rows={rows} players={lineup} standings={standings} isAdmin={canAssign} onRenameTeam={renameRoyalTeam} onAssignTeam={assignRoyalTeam} />
       </>
     );
   }
@@ -145,29 +171,9 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
   const handicapA = teamHandicap(teamA, lineup);
   const handicapB = teamHandicap(teamB, lineup);
   const pointsDifference = Math.abs(pointsA - pointsB);
-  const sortByPosition = (teamRows: MatchPlayer[]) => [...teamRows].sort((left, right) => {
-    const byPosition = comparePositions(playerForMatchRow(left, lineup), playerForMatchRow(right, lineup));
-    if (byPosition) return byPosition;
-    const leftIsGalleta = left.attendanceStatus === "galleta" || left.attendanceStatus === "waitlist";
-    const rightIsGalleta = right.attendanceStatus === "galleta" || right.attendanceStatus === "waitlist";
-    if (leftIsGalleta !== rightIsGalleta) return leftIsGalleta ? 1 : -1;
-
-    if (leftIsGalleta && rightIsGalleta) {
-      return whatsappOrderFor(left) - whatsappOrderFor(right) || left.name.localeCompare(right.name, "es");
-    }
-
-    const leftStanding = standingForMatchRow(left, data.players, standings);
-    const rightStanding = standingForMatchRow(right, data.players, standings);
-    const leftRank = leftStanding?.rank ?? Number.MAX_SAFE_INTEGER;
-    const rightRank = rightStanding?.rank ?? Number.MAX_SAFE_INTEGER;
-    if (leftRank !== rightRank) return leftRank - rightRank;
-    return (rightStanding?.points ?? -1) - (leftStanding?.points ?? -1)
-      || whatsappOrderFor(left) - whatsappOrderFor(right)
-      || left.name.localeCompare(right.name, "es");
-  });
-  const sortedTeamA = sortByPosition(teamA);
-  const sortedTeamB = sortByPosition(teamB);
-  const sortedUnassigned = sortByPosition(unassigned);
+  const sortedTeamA = teamA.sort(compareRows);
+  const sortedTeamB = teamB.sort(compareRows);
+  const sortedUnassigned = unassigned.sort(compareRows);
 
   function handleTeamChange(rowId: string, team: Team) {
     setRows((current) =>
@@ -230,6 +236,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             Hándicap · Rojo {handicapA} · Amarillo {handicapB} · Diferencia {Math.abs(handicapA - handicapB)}<br />
             {pointsDifference === 0 ? "Igual puntaje de ranking" : `Diferencia: ${pointsDifference} pts`} · {teamRows.length}/{squadTarget} para jugar
           </p>
+          {orderControl}
           <Button variant="secondary" onClick={resetBalancedTeams} disabled={isPending || !canAssign} className="h-8 px-2.5 text-xs">
             <Sparkles size={14} />
             Equilibrar por posición
@@ -289,7 +296,7 @@ export function TeamsPage({ id, initialData }: { id: string } & InitialDataProps
             </div>
             <p className="text-xs text-(--muted)">El plantel ya tiene el cupo completo; quedan fuera de los equipos hasta que alguien se caiga o cambies el cupo.</p>
             <div className="flex flex-wrap gap-2">
-              {galletaRows.slice(playableGalletas.length).map((row) => <span key={row.id} className="rounded-md border border-(--gold)/30 bg-(--gold)/10 px-2.5 py-1.5 text-sm font-bold text-white">🍪 {row.name}</span>)}
+              {galletaRows.slice(playableGalletas.length).sort(compareRows).map((row) => <span key={row.id} className="rounded-md border border-(--gold)/30 bg-(--gold)/10 px-2.5 py-1.5 text-sm font-bold text-white">🍪 {row.name}</span>)}
             </div>
           </Card>
         ) : null}

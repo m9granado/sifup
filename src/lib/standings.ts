@@ -25,7 +25,9 @@ export function handicapFor(player?: Player, position = positionFor(player)) {
 }
 
 export function comparePositions(a?: Player, b?: Player) {
-  return positions.indexOf(positionFor(a)) - positions.indexOf(positionFor(b)) || handicapFor(b) - handicapFor(a);
+  return positions.indexOf(positionFor(a)) - positions.indexOf(positionFor(b))
+    || Number(!rolesFor(a).length) - Number(!rolesFor(b).length)
+    || handicapFor(b) - handicapFor(a);
 }
 
 export function teamHandicap(rows: MatchPlayer[], players: Player[]) {

@@ -356,6 +356,7 @@ export function royalTeamRankingTotal(rows: MatchPlayer[], players: Player[], st
 }
 
 export function RoyalTeamRoster({
+  compareRows,
   teams,
   rows,
   players,
@@ -369,6 +370,7 @@ export function RoyalTeamRoster({
   players: Player[];
   standings: Map<string, PlayerStanding>;
   isAdmin: boolean;
+  compareRows?: (a: MatchPlayer, b: MatchPlayer) => number;
   onRenameTeam: (teamId: string, patch: Partial<Pick<MatchTeam, "name" | "color">>) => void;
   onAssignTeam: (rowId: string, teamId: string) => void;
 }) {
@@ -377,7 +379,7 @@ export function RoyalTeamRoster({
     <div className="grid gap-3 lg:grid-cols-3">
       {teams.map((team) => {
         const colorClasses = MATCH_TEAM_COLOR_CLASSES[team.color];
-        const teamRows = confirmedRows.filter((row) => row.teamId === team.id).sort((a, b) => comparePositions(playerForMatchRow(a, players), playerForMatchRow(b, players)));
+        const teamRows = confirmedRows.filter((row) => row.teamId === team.id).sort(compareRows ?? ((a, b) => comparePositions(playerForMatchRow(a, players), playerForMatchRow(b, players))));
         const points = royalTeamRankingTotal(rows, players, standings, team.id);
         return (
           <div key={team.id} className={`space-y-2 rounded-md border p-3 ${colorClasses.border} ${colorClasses.bg}`}>
