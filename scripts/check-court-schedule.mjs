@@ -27,9 +27,9 @@ function load(relative, resolver) {
   vm.runInThisContext(`(function(require,module,exports){${code}\n})`, { filename })(resolver, loaded, loaded.exports);
   return loaded.exports;
 }
-const lib = name => require(path.resolve(root, 'src/lib', name));
+const lib = name => require(name.startsWith('.') ? path.resolve(root, 'src/lib', name) : name);
 const repo = load('src/lib/repository.ts', name => name === 'server-only' ? {} : name === './db' ? { getSql: () => sql, hasDatabaseUrl: () => true } : lib(name));
-const service = load('src/lib/court-payment-service.ts', name => name === 'server-only' || name === 'next/cache' ? { revalidatePath() {} } : name === './repository' ? repo : lib(name));
+const service = load('src/lib/court-payment-service.ts', name => name === 'server-only' || name === './sifup-service' ? { revalidateSifupViews() {} } : name === './repository' ? repo : lib(name));
 for (const date of ['2026-10-06', '2026-10-13', '2026-10-20', '2026-10-27', '2026-11-03']) {
   await db.query("insert into matches (id, match_date, match_time, location, status, court_cost, court_prepaid, month_key) values ($1,$2,'21:00','Synthetic court','confirmed',35000,true,$3)", [`match-${date}`, date, date.slice(0,7)]);
 }
@@ -41,7 +41,7 @@ const original = (await repo.getSifupData()).matches.filter(row => ['2026-10-27'
 const note = 'Programación provisional · pendiente de confirmación del recinto';
 const entries = ['2026-11-10','2026-11-17','2026-10-06','2026-10-13','2026-10-20'].map(date => ({ date, time:'21:00', location:'Club Sordos', status: date.includes('-11-') ? 'open' : 'suspended', courtCost:35000, notes:date.includes('-11-') ? note : date.endsWith('20') ? 'Recinto no disponible · fecha fuera del paquete pagado' : `Suspendido por lluvia · reprogramación provisional al ${date.endsWith('06') ? '10' : '17'}/11` }));
 const expense = { expenseId:'synthetic-package', expenseDate:'2026-10-01', amount:140000, label:'Synthetic cross-month package', payer:'Synthetic payer', provider:'Synthetic venue', evidence:'Synthetic declaration, not a bank receipt' };
-const route = load('src/app/mcp/route.ts', name => name === '@/lib/auth' ? { authorizeMcp: req => req.headers.get('authorization') === 'Bearer isolated-schedule-only' } : name === '@/lib/court-payment-service' ? service : name === '@/lib/sifup-service' ? new Proxy({}, { get: () => async () => ({}) }) : name.startsWith('@/lib/') ? require(path.join(root, 'src/lib', name.slice(6))) : require(name));
+const route = load('src/app/mcp/route.ts', name => name === '@/lib/auth' ? { authorizeMcp: req => req.headers.get('authorization') === 'Bearer isolated-schedule-only' } : name === '@/lib/court-payment-service' ? service : name === '@/lib/sifup-service' || name === '@/lib/roster-order' ? {} : name.startsWith('@/lib/') ? require(path.join(root, 'src/lib', name.slice(6))) : require(name));
 async function rpc(method, params, authorized = true) {
   const response = await route.POST(new Request('http://localhost/mcp', { method:'POST', headers:{'Content-Type':'application/json', Accept:'application/json, text/event-stream', ...(authorized ? {Authorization:'Bearer isolated-schedule-only'} : {})}, body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}) }));
   if (!authorized) return response.status;
@@ -92,6 +92,31 @@ try {
   const records = await call('get_match_records',{dates:entries.map(row=>row.date)});
   assert.equal(records.records.length,5);
   await assert.rejects(service.scheduleMatches({entries:[entries[0]],dryRun:false}),/vinculado/);
+  // Reproduce the older constraint on new rows only, in this disposable DB.
+  await db.exec(`alter table matches drop constraint matches_match_format_check;
+    alter table matches add constraint matches_match_format_check check (match_format in ('clasico','rey_de_la_cancha')) not valid`);
+  const date = '2026-12-22';
+  const entry = { ...entries[0], date, time:'21:00' };
+  const classic = { entries:[{ ...entry, matchFormat:'clasico' }] };
+  assert.equal((await call('schedule_matches',{entries:[entry]})).plan[0].match.matchFormat,'7x7');
+  await assert.rejects(service.scheduleMatches({entries:[entry],dryRun:false}),/matches_match_format_check/);
+  const preview = (await call('schedule_matches',{...classic,dryRun:true})).plan[0].match;
+  assert.equal(preview.matchFormat,'clasico');
+  assert.equal(preview.squadTarget,14);
+  assert.deepEqual((await call('get_match_records',{dates:[date]})).records[0].matches,[]);
+  await call('schedule_matches',{...classic,dryRun:false});
+  assert.equal((await call('schedule_matches',{...classic,dryRun:false})).plan[0].unchanged,true);
+  await assert.rejects(service.scheduleMatches({entries:[{ ...entry, matchFormat:'7x7' }],dryRun:false}),/formato/);
+  const saved = (await call('get_match_records',{dates:[date]})).records[0].matches;
+  assert.equal(saved.length,1);
+  const {match, ...activity} = saved[0];
+  assert.deepEqual([match.date,match.time,match.status,match.matchFormat,match.squadTarget,match.courtPrepaid],[date,'21:00','open','clasico',14,false]);
+  assert.deepEqual(activity,{players:[],results:[],teams:[],games:[],allocations:[]});
+  assert.deepEqual(await snapshot(),before);
+  const after = await repo.getSifupData();
+  assert.deepEqual(after.courtPayments,data.courtPayments);
+  assert.deepEqual(after.clubExpenses,data.clubExpenses);
+  console.log('PASS: legacy check rejects 7x7; explicit clasico/14 preview, save, retry, readback and payments intact.');
   // Render the real list both with original next date and provisional next date.
   const React = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');

@@ -4,7 +4,7 @@ import { monthKey, weekLabel } from "./sifup-date";
 import { newMatchId } from "./store";
 import type { ClubExpense, Match, SifupData } from "./types";
 
-export type ScheduleEntry = { date: string; time: string; location: string; status: "open" | "suspended"; notes: string; courtCost: number };
+export type ScheduleEntry = { date: string; time: string; location: string; status: "open" | "suspended"; notes: string; courtCost: number; matchFormat?: "clasico" | "7x7" };
 export type CourtExpenseInput = { expenseId: string; expenseDate: string; amount: number; label: string; payer: string; provider: string; evidence: string };
 
 export function matchRecords(data: SifupData, dates: string[]) {
@@ -19,7 +19,7 @@ export function matchRecords(data: SifupData, dates: string[]) {
 
 export function planSchedule(data: SifupData, entries: ScheduleEntry[], now = new Date().toISOString()) {
   if (!entries.length || entries.length > 12 || new Set(entries.map(row => row.date)).size !== entries.length) throw new Error("Selecciona entre 1 y 12 fechas distintas.");
-  return entries.map(entry => {
+  return entries.map(({ matchFormat, ...entry }) => {
     if (!validCourtDate(entry.date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(entry.time)) throw new Error("Fecha u hora invalida.");
     if (!["open", "suspended"].includes(entry.status) || !entry.location.trim() || !entry.notes.trim() || !Number.isSafeInteger(entry.courtCost) || entry.courtCost <= 0) throw new Error("Estado, lugar, motivo y costo son obligatorios.");
     const candidates = data.matches.filter(match => match.date === entry.date);
@@ -27,7 +27,8 @@ export function planSchedule(data: SifupData, entries: ScheduleEntry[], now = ne
     const previous = candidates[0];
     if (previous && courtWasPlayed(data, { ...previous, status: previous.status === "suspended" ? "open" : previous.status })) throw new Error("No se puede reprogramar una fecha con actividad o resultado.");
     if ((data.courtPayments ?? []).some(payment => payment.targetMatchId === previous?.id || payment.sourceMatchId === previous?.id)) throw new Error("La fecha tiene un pago vinculado: usa el traslado de credito, no la agenda.");
-    const match: Match = { ...(previous ?? { id: newMatchId(entry.date, data.matches.map(match => match.id)), totalCost: entry.courtCost, courtPrepaid: false, matchFormat: DEFAULT_MATCH_FORMAT, squadTarget: SQUAD_TARGET, createdAt: now }),
+    if (previous && matchFormat && (previous.matchFormat !== matchFormat || previous.squadTarget !== SQUAD_TARGET)) throw new Error("La agenda no cambia el formato ni el cupo de un partido existente.");
+    const match: Match = { ...(previous ?? { id: newMatchId(entry.date, data.matches.map(match => match.id)), totalCost: entry.courtCost, courtPrepaid: false, matchFormat: matchFormat ?? DEFAULT_MATCH_FORMAT, squadTarget: SQUAD_TARGET, createdAt: now }),
       ...entry, monthKey: monthKey(entry.date), weekLabel: weekLabel(entry.date), updatedAt: now };
     // Scheduling never certifies payment. Suspending an unlinked date clears only its unsupported prepaid flag.
     if (entry.status === "suspended") match.courtPrepaid = false;

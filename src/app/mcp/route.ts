@@ -82,6 +82,7 @@ function createServer() {
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
       location: z.string().trim().min(1).max(200), status: z.enum(["open", "suspended"]),
       notes: z.string().trim().min(1).max(2000), courtCost: z.number().int().positive(),
+      matchFormat: z.enum(["clasico", "7x7"]).optional().describe("Alta de 14 cupos: 7x7 por defecto o clasico explicito. No cambia formato ni cupo de fechas existentes."),
     })).min(1).max(12), dryRun: z.boolean().optional() },
   }, input => runTool(() => scheduleMatches(input)));
 

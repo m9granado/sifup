@@ -16,7 +16,7 @@ export async function scheduleMatches(input: { entries: ScheduleEntry[]; dryRun?
   const records = matchRecords(await getSifupData(), input.entries.map(row => row.date));
   for (const { match } of plan) {
     const saved = records.flatMap(row => row.matches).find(row => row.match.id === match.id)?.match;
-    if (!saved || ["date", "time", "location", "status", "notes", "courtCost", "courtPrepaid"].some(key => saved[key as keyof typeof saved] !== match[key as keyof typeof match])) throw new Error("Agenda no verificada; consulta fechas antes de reintentar.");
+    if (!saved || ["date", "time", "location", "status", "notes", "courtCost", "courtPrepaid", "matchFormat", "squadTarget"].some(key => saved[key as keyof typeof saved] !== match[key as keyof typeof match])) throw new Error("Agenda no verificada; consulta fechas antes de reintentar.");
   }
   return { dryRun: false, plan, records };
 }
