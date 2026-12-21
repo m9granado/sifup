@@ -4,7 +4,7 @@ import { CallUp } from "./CallUp";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Cookie, MapPin, MessageCircle, Pencil, Plus, RotateCcw, Save, Search, Share, Shield, Trophy, UserMinus, UserPlus, Users, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Cookie, MapPin, MessageCircle, Pencil, Plus, RotateCcw, Save, Search, Share, Shield, Trophy, UserMinus, UserPlus, Users, X } from "lucide-react";
 import { usePermission } from "./AuthMode";
 import { HandicapStars, AdminOnlyNotice, Button, Card, CopyBlock, Input, Modal, NewMatchTeamSuggestion, PositionFields, PageTitle, PaymentBadge, RoyalTeamRoster, Stat, royalTeamRankingTotal, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
 import { clearMatchFinalStandingAction, closeMatchRosterAction, finishMatchGameAction, saveMatchAction, saveMatchDetailAction, savePlayerAction, savePositionAction, setMatchFinalStandingAction, startMatchGameAction, updateMatchAction, updateMatchGameScoreAction } from "@/app/actions";
@@ -1131,13 +1131,6 @@ function matchIsUpcoming(match: Match) {
   return matchDateTime(match) >= new Date();
 }
 
-function matchCountdownLabel(match: Match) {
-  const hours = (matchDateTime(match).getTime() - Date.now()) / (1000 * 60 * 60);
-  if (hours < 1) return "Es en menos de 1 hora";
-  if (hours < 48) return `${Math.round(hours)} horas para el partido`;
-  return `${Math.round(hours / 24)} dias para el partido`;
-}
-
 function hasTeamsAssigned(rows: MatchPlayer[]) {
   return rows.some((row) => row.team === "A" || row.team === "B");
 }
@@ -1356,7 +1349,6 @@ function MatchHero({
   players,
   standings,
   isAdmin,
-  onSave,
   onEdit,
   isPending,
   previous,
@@ -1369,104 +1361,45 @@ function MatchHero({
   players: Player[];
   standings: Map<string, PlayerStanding>;
   isAdmin: boolean;
-  onSave: () => void;
   onEdit: () => void;
   isPending: boolean;
   previous?: Match;
   next?: Match;
 }) {
-  const summary = summarizeMatch(rows);
-  const upcoming = matchIsUpcoming(match);
-  const isRoyal = match.matchFormat === "rey_de_la_cancha";
-  const showResult = Boolean(result && !upcoming);
-  const royalClosed = isRoyal && matchTeams.length === 3 && matchTeams.every((team) => team.finalRank);
-  const resultPending = !upcoming && (isRoyal ? !royalClosed : !result);
-  const teamA = rows.filter((row) => row.team === "A" && row.attendanceStatus === "confirmed");
-  const teamB = rows.filter((row) => row.team === "B" && row.attendanceStatus === "confirmed");
-  const pointsA = teamRankingTotal(rows, players, standings, "A");
-  const pointsB = teamRankingTotal(rows, players, standings, "B");
-  const confirmed = summary.confirmedCount;
-  const squadTarget = squadTargetFor(match);
-  const missing = Math.max(squadTarget - confirmed, 0);
+  const confirmed = summarizeMatch(rows).confirmedCount;
+  const target = squadTargetFor(match);
+  const date = new Intl.DateTimeFormat("es-CL", {
+    weekday: "long", day: "numeric", month: "short", year: "numeric",
+  }).format(new Date(`${match.date}T12:00:00`));
+  const royal = match.matchFormat === "rey_de_la_cancha";
+  const suspended = match.status === "suspended";
+  const winner = !suspended && !royal && !matchIsUpcoming(match) ? result?.winner : undefined;
+  const status = winner ? (winner === "draw" ? "Empate" : `Ganó ${TEAM_NAME[winner]}`) : matchStatusLabel(match.status);
+  const control = "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg text-sm font-medium text-(--muted) hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-(--cyan)";
 
   return (
-    <section className="overflow-hidden rounded-xl border border-(--border) bg-(--panel) shadow-(--shadow)">
-      <div className="relative overflow-hidden border-b border-(--border) p-4 sm:p-6">
-        <div className="absolute inset-0 bg-[url('/brand/sifup-keyvisual-v1.png')] bg-cover bg-center opacity-20" aria-hidden="true" />
-        <div className="absolute inset-0 bg-gradient-to-r from-(--bg-deep) via-(--bg-deep)/90 to-(--bg-deep)/55" aria-hidden="true" />
-        <div className="relative">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-            <div className="min-w-0">
-              <div className="label-row mb-3">
-                <span>SIFUP</span>
-                <strong>{upcoming ? "Partido por jugar" : resultPending ? "Resultado pendiente" : "Resultado cerrado"}</strong>
-              </div>
-              <h1 className="max-w-3xl text-2xl font-black uppercase leading-none text-white sm:text-6xl">{upcoming ? matchCountdownLabel(match) : (match.weekLabel || match.date)}</h1>
-              <div className="mt-3 flex flex-wrap gap-2 text-sm font-bold sm:mt-4 sm:gap-3">
-                <p className="flex items-center gap-2 text-white">
-                  <CalendarDays size={16} className="text-(--cyan)" />
-                  <span>{match.date} · {match.time}</span>
-                </p>
-                <a
-                  href={googleMapsHref(match.location)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-start gap-2 text-(--muted) hover:text-white hover:underline"
-                >
-                  <MapPin size={16} className="mt-0.5 text-(--gold)" />
-                  <span>{match.location}</span>
-                </a>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {previous ? (
-                <Link href={`/matches/${previous.id}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-(--border) bg-white/[0.06] px-3 text-sm font-semibold text-white transition hover:bg-white/[0.12]">
-                  <ChevronLeft size={16} />
-                  Anterior
-                </Link>
-              ) : null}
-              {next ? (
-                <Link href={`/matches/${next.id}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-(--border) bg-white/[0.06] px-3 text-sm font-semibold text-white transition hover:bg-white/[0.12]">
-                  Proximo
-                  <ChevronRight size={16} />
-                </Link>
-              ) : null}
-              {isAdmin ? <Button variant="secondary" onClick={onEdit}><Pencil size={16} />Editar partido</Button> : null}
-              {isAdmin ? <Button onClick={onSave} disabled={isPending}><Save size={16} />Guardar plantel</Button> : null}
-            </div>
-          </div>
-          {isAdmin ? <p className="mt-2 text-xs text-(--muted)">Los cambios de asistencia se guardan automáticamente. Guardar plantel vuelve a guardar la lista actual.</p> : null}
-
-          <div className="mt-4 sm:mt-6">
-            <div className={`rounded-lg border p-3 sm:p-4 ${missing > 0 ? "border-(--gold)/45 bg-(--gold)/12" : "border-(--green)/45 bg-(--green)/12"}`}>
-              <p className="text-[11px] font-black uppercase tracking-wide text-(--muted)">Jugadores confirmados</p>
-              <p className={`mt-1 text-3xl font-black leading-none sm:mt-2 sm:text-5xl ${missing > 0 ? "text-(--gold)" : "text-(--green)"}`}>{confirmed}/{squadTarget}</p>
-              <p className="mt-1 text-sm font-bold text-(--muted)">{missing > 0 ? `faltan ${missing} jugadores` : "plantel completo"}</p>
-            </div>
-          </div>
-
-          {isRoyal ? (
-            <RoyalHeroTeams teams={matchTeams} rows={rows} players={players} standings={standings} />
-          ) : showResult ? (
-          <div className="mt-5 grid gap-3 lg:grid-cols-[1fr_auto_1fr] lg:items-center">
-            <div className="rounded-lg border border-(--red)/35 bg-(--red)/10 p-4">
-              <p className="text-sm font-black uppercase tracking-wide text-(--red)">Equipo Rojo</p>
-              <p className={`mt-2 text-2xl font-black leading-none ${showResult && result?.winner === "A" ? "text-(--red)" : "text-white"}`}>{showResult ? (result?.winner === "A" ? "Ganador" : result?.winner === "draw" ? "Empate" : "Perdió") : teamA.length}</p>
-              <p className="mt-1 text-xs font-bold uppercase text-(--muted)">{showResult ? "resultado final" : `jugadores · ${pointsA} pts`}</p>
-            </div>
-            <div className="grid place-items-center">
-              <span className="rounded-full border border-white/15 bg-white/[0.08] px-4 py-2 text-sm font-black text-white">VS</span>
-            </div>
-            <div className="rounded-lg border border-(--gold)/45 bg-(--gold)/10 p-4 lg:text-right">
-              <p className="text-sm font-black uppercase tracking-wide text-(--gold)">Equipo Amarillo</p>
-              <p className={`mt-2 text-2xl font-black leading-none ${showResult && result?.winner === "B" ? "text-(--gold)" : "text-white"}`}>{showResult ? (result?.winner === "B" ? "Ganador" : result?.winner === "draw" ? "Empate" : "Perdió") : teamB.length}</p>
-              <p className="mt-1 text-xs font-bold uppercase text-(--muted)">{showResult ? "resultado final" : `jugadores · ${pointsB} pts`}</p>
-            </div>
-          </div>
-          ) : null}
+    <header className="mb-4 border-b border-(--border) pb-4">
+      <nav aria-label="Navegación de partidos" className="mb-2 flex items-center gap-1">
+        <Link href="/matches" className={`${control} mr-auto pr-2`}><ChevronLeft size={16} />Partidos</Link>
+        {isAdmin && <button type="button" disabled={isPending} onClick={onEdit} className={`${control} px-2`} aria-label="Editar partido"><Pencil size={15} />Editar</button>}
+        {previous && <Link href={`/matches/${previous.id}`} className={control} aria-label="Partido anterior"><ChevronLeft size={18} /><span className="hidden sm:inline">Anterior</span></Link>}
+        {next && <Link href={`/matches/${next.id}`} className={control} aria-label="Partido siguiente"><span className="hidden sm:inline">Siguiente</span><ChevronRight size={18} /></Link>}
+      </nav>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+        <h1 className="text-xl font-bold leading-tight text-white first-letter:uppercase sm:text-2xl">
+          {date} <span className="whitespace-nowrap">· {match.time}</span>
+        </h1>
+        <div className="flex flex-wrap items-center gap-x-3 text-sm">
+          <span className={`font-semibold ${winner === "A" || suspended ? "text-rose-300" : winner === "B" ? "text-amber-200" : "text-white"}`}>{status}</span>
+          {!suspended && <span className="text-(--muted)">{confirmed}/{target} confirmados</span>}
         </div>
       </div>
-    </section>
+      {match.location.trim() && <a href={googleMapsHref(match.location)} target="_blank" rel="noreferrer"
+        className="mt-2 inline-flex max-w-full items-start gap-1.5 text-sm text-(--muted) hover:text-white hover:underline">
+        <MapPin aria-hidden="true" size={15} className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{match.location}</span>
+      </a>}
+      {royal && <RoyalHeroTeams teams={matchTeams} rows={rows} players={players} standings={standings} />}
+    </header>
   );
 }
 
@@ -2290,7 +2223,6 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
         players={data.players}
         standings={standings}
         isAdmin={isAdmin}
-        onSave={save}
         onEdit={() => setEditingMatch({ date: currentMatch.date, time: currentMatch.time, location: currentMatch.location, matchFormat: currentMatch.matchFormat, squadTarget: squadTargetFor(currentMatch) })}
         isPending={isPending}
         previous={previous}
@@ -2474,8 +2406,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
       <Card className="mt-4 space-y-3">
         <div ref={closeReturnFocusRef} tabIndex={-1} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-xs font-black uppercase tracking-wide text-(--muted)">Plantel</p>
-            <h2 className="mt-1 text-xl font-black text-white">{activeRoster ? "Convocatoria" : "Plantel y asistencia"}</h2>
+            <h2 className="text-xl font-bold text-white">{activeRoster ? "Convocatoria" : "Plantel y asistencia"}</h2>
             {isAdmin && currentMatch.status === "roster_locked" ? (
               <p className="mt-1 text-xs text-(--muted)">Lista cerrada, edicion de asistencia bloqueada. Usa &quot;Reabrir lista&quot; para volver a modificarla.</p>
             ) : null}
@@ -2521,6 +2452,10 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
           add={editable ? () => setShowAddPlayer(true) : undefined} />}
         <details open={!activeRoster}>
           <summary className="cursor-pointer py-3 text-sm font-semibold text-(--muted)">Buscar jugadores y ver asistencia detallada</summary>
+          {isAdmin && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-(--muted)">La asistencia se guarda automáticamente.</p>
+            <Button variant="secondary" onClick={save} disabled={isPending}><Save size={16} />Guardar plantel</Button>
+          </div>}
           <UnifiedMatchRoster
             rows={rows}
             players={data.players}
