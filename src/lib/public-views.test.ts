@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { matchSummaryMessage, teamsMessage } from "./whatsapp";
-import { buildTeamsCanvas, downloadStandingsImage } from "./teams-image";
+import { buildTeamsCanvas, downloadStandingsImage, type FormResult } from "./teams-image";
 import type { Match, MatchPlayer } from "./types";
 
 const match = { id: "m", date: "2026-06-30", time: "21:00", location: "Cancha", status: "confirmed", totalCost: 0, monthKey: "2026-06", weekLabel: "", courtCost: 0, courtPrepaid: false, notes: "", matchFormat: "clasico", createdAt: "", updatedAt: "" } as Match;
@@ -46,13 +46,20 @@ test("la imagen de equipos alinea posiciones con filas desiguales y omite el há
   }
 });
 
-test("imagen pública de ranking no etiqueta un plan desconocido", async () => {
+test("el PNG de ranking solo incluye información deportiva", async () => {
   const labels: string[] = [];
   const context = new Proxy({ createLinearGradient: () => ({ addColorStop() {} }), fillText: (text: string) => labels.push(text) }, { get(target, property) { return property in target ? Reflect.get(target, property) : () => {}; }, set(target, property, value) { return Reflect.set(target, property, value); } });
   const previous = globalThis.document;
   Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: () => ({ getContext: () => context, toBlob: (callback: (blob: null) => void) => callback(null) }) } });
   try {
-    await downloadStandingsImage([{ player: "Ana", nickname: "", plan: undefined, shortName: "AN", isGoalkeeper: false, points: 3, played: 1, form: [] }]);
+    const rows = ["monthly", "perMatch", undefined].map((plan, index) => ({
+      player: `Ana ${index}`, nickname: "privado", plan, shortName: "AN", isGoalkeeper: false,
+      points: 3, played: 1, form: ["win", "draw", "loss", "none"] as FormResult[],
+    }));
+    await downloadStandingsImage(rows);
+    assert.ok(rows.every(({ player }) => labels.includes(player)));
+    assert.ok(!labels.includes("privado"));
+    assert.ok(["✓", "−", "×"].every((symbol) => labels.includes(symbol)));
     assert.ok(labels.includes("Jugador"));
     assert.ok(!labels.includes("Galleta") && !labels.includes("Oficial"));
   } finally {

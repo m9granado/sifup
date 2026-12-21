@@ -162,11 +162,15 @@ async function shareOrDownloadBlob(blob: Blob, fileName: string, title: string, 
     try {
       await navigator.share({ files: [file], title, ...(text ? { text } : {}) });
       return;
-    } catch {
-      // User cancelled the native share sheet or it failed silently; fall back to a direct download.
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
     }
   }
 
+  downloadBlob(blob, fileName);
+}
+
+export function downloadBlob(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -174,7 +178,7 @@ async function shareOrDownloadBlob(blob: Blob, fileName: string, title: string, 
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 export async function downloadTeamsChallengeImage(input: TeamsImageInput, fileName: string) {
@@ -188,8 +192,6 @@ export async function downloadTeamsChallengeImage(input: TeamsImageInput, fileNa
 
 export type StandingsImageRow = {
   player: string;
-  nickname: string;
-  plan: "monthly" | "perMatch" | undefined;
   shortName: string;
   isGoalkeeper: boolean;
   points: number;
@@ -197,19 +199,21 @@ export type StandingsImageRow = {
   form: FormResult[];
 };
 
-export async function downloadStandingsImage(rows: StandingsImageRow[]) {
+export async function buildStandingsImage(rows: StandingsImageRow[]) {
   const rowHeight = 48;
   const headerHeight = 110;
-  const footerHeight = 50;
+  const footerHeight = 86;
   const canvasWidth = 600;
   const canvasHeight = headerHeight + rows.length * rowHeight + footerHeight;
 
   const canvas = document.createElement("canvas");
-  canvas.width = canvasWidth;
-  canvas.height = canvasHeight;
+  const scale = Math.min(2, 12000 / canvasHeight);
+  canvas.width = Math.ceil(canvasWidth * scale);
+  canvas.height = Math.ceil(canvasHeight * scale);
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return null;
 
+  ctx.scale(scale, scale);
   const grad = ctx.createLinearGradient(0, 0, 0, canvasHeight);
   grad.addColorStop(0, "#05110e");
   grad.addColorStop(1, "#0d2720");
@@ -217,16 +221,20 @@ export async function downloadStandingsImage(rows: StandingsImageRow[]) {
   ctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
   ctx.fillStyle = "#12d69a";
-  ctx.font = "black 28px sans-serif";
-  ctx.fillText("SIFUP", 30, 48);
+  ctx.font = "900 28px sans-serif";
+  if (typeof Image !== "undefined") {
+    const logo = new Image();
+    logo.src = "/brand/sifup-logo-preferred.png";
+    await logo.decode().then(() => ctx.drawImage(logo, 25, 5, 90, 54), () => ctx.fillText("SIFUP", 30, 48));
+  } else ctx.fillText("SIFUP", 30, 48);
 
   ctx.fillStyle = COLORS.white;
   ctx.font = "bold 16px sans-serif";
-  ctx.fillText("Tabla Viva de los Martes", 30, 75);
+  ctx.fillText("Ranking · Últimos 5 partidos", 30, 75);
 
   ctx.fillStyle = "#70a090";
   ctx.font = "600 12px sans-serif";
-  ctx.fillText("RANKING OFICIAL", 30, 95);
+  ctx.fillText("Partido más reciente a la izquierda", 30, 95);
 
   const dateStr = new Date().toLocaleDateString("es-CL", { day: "numeric", month: "long", year: "numeric" });
   ctx.textAlign = "right";
@@ -240,7 +248,7 @@ export async function downloadStandingsImage(rows: StandingsImageRow[]) {
   ctx.fillStyle = "#70a090";
   ctx.font = "bold 11px sans-serif";
   ctx.fillText("#", 30, y + 20);
-  ctx.fillText("JUGADOR", 65, y + 20);
+  ctx.fillText("Jugador", 65, y + 20);
   ctx.textAlign = "center";
   ctx.fillText("PTS", 370, y + 20);
   ctx.fillText("PJ", 430, y + 20);
@@ -248,60 +256,63 @@ export async function downloadStandingsImage(rows: StandingsImageRow[]) {
   ctx.textAlign = "left";
   y += 32;
 
+  const medals = ["#ffda61", "#dae3ef", "#f1a875"];
   rows.forEach((row, index) => {
-    if (index % 2 === 1) {
+    if (index < 3) {
+      ctx.fillStyle = medals[index] + "16";
+      ctx.fillRect(0, y, canvasWidth, rowHeight);
+    } else if (index % 2 === 1) {
       ctx.fillStyle = "rgba(255, 255, 255, 0.02)";
       ctx.fillRect(0, y, canvasWidth, rowHeight);
     }
 
-    ctx.fillStyle = index < 3 ? "#eab308" : "#70a090";
-    ctx.font = "black 14px sans-serif";
+    ctx.fillStyle = medals[index] ?? "#bbcec8";
+    ctx.font = "900 14px sans-serif";
     ctx.fillText(String(index + 1), 30, y + 28);
 
-    const isGalleta = row.plan === "perMatch";
-    ctx.fillStyle = row.plan === undefined ? "#334155" : isGalleta ? "#64748b" : index < 3 ? "#eab308" : "#12d69a";
+    ctx.fillStyle = medals[index] ?? "#334155";
     ctx.beginPath();
     ctx.arc(80, y + 24, 16, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = row.plan === undefined || isGalleta ? COLORS.white : "#05110e";
-    ctx.font = "black 11px sans-serif";
+    ctx.fillStyle = index < 3 ? "#05110e" : COLORS.white;
+    ctx.font = "900 11px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(row.shortName ? row.shortName.toUpperCase() : row.player.slice(0, 2).toUpperCase(), 80, y + 28);
+    ctx.fillText(row.shortName ? row.shortName.slice(0, 2).toUpperCase() : row.player.slice(0, 2).toUpperCase(), 80, y + 28);
     ctx.textAlign = "left";
 
     ctx.fillStyle = COLORS.white;
-    ctx.font = "bold 14px sans-serif";
-    ctx.fillText(row.player + (row.isGoalkeeper ? " 🧤" : ""), 110, y + 20);
+    ctx.font = "bold 16px sans-serif";
+    ctx.fillText(row.player + (row.isGoalkeeper ? " 🧤" : ""), 110, y + 29, 225);
 
-    ctx.fillStyle = "#70a090";
-    ctx.font = "500 11px sans-serif";
-    ctx.fillText(row.nickname || (row.plan === "monthly" ? "Oficial" : row.plan === "perMatch" ? "Galleta" : "Jugador"), 110, y + 36);
 
     ctx.textAlign = "center";
-    ctx.fillStyle = "#eab308";
-    ctx.font = "black 16px sans-serif";
+    ctx.fillStyle = medals[index] ?? COLORS.gold;
+    ctx.font = "900 16px sans-serif";
     ctx.fillText(String(row.points), 370, y + 28);
 
     ctx.fillStyle = COLORS.white;
     ctx.font = "bold 13px sans-serif";
     ctx.fillText(String(row.played), 430, y + 28);
 
-    let cx = 510 - 28;
+    let cx = 510 - 40;
     row.form.forEach((res) => {
       if (res === "none") {
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.6)";
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(cx, y + 24, 5, 0, Math.PI * 2);
+        ctx.arc(cx, y + 24, 8, 0, Math.PI * 2);
         ctx.stroke();
       } else {
         ctx.fillStyle = res === "win" ? "#12d69a" : res === "loss" ? COLORS.red : "rgba(255, 255, 255, 0.2)";
         ctx.beginPath();
-        ctx.arc(cx, y + 24, 5, 0, Math.PI * 2);
+        ctx.arc(cx, y + 24, 8, 0, Math.PI * 2);
         ctx.fill();
+        ctx.fillStyle = res === "win" ? "#05110e" : COLORS.white;
+        ctx.font = "bold 12px sans-serif";
+        ctx.fillText(res === "win" ? "✓" : res === "loss" ? "×" : "−", cx, y + 28);
       }
-      cx += 14;
+      cx += 20;
     });
     ctx.textAlign = "left";
 
@@ -315,17 +326,20 @@ export async function downloadStandingsImage(rows: StandingsImageRow[]) {
     y += rowHeight;
   });
 
-  ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
-  ctx.font = "500 11px sans-serif";
+  ctx.font = "500 12px sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("Generado en sifup.vercel.app", canvasWidth / 2, y + 30);
+  ctx.fillStyle = "#bbcec8";
+  ctx.fillText("Ganó · 4     Empató · 2     Perdió · 1     No jugó · 0     |     sifup.vercel.app", canvasWidth / 2, y + 32);
 
   const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob) return;
-  await shareOrDownloadBlob(
-    blob,
-    `sifup-ranking-${new Date().toISOString().slice(0, 10)}.png`,
-    "Ranking SIFUP",
-    `Tabla de los martes generada el ${dateStr}`,
-  );
+  return blob;
+}
+
+export function shareRanking(blob: Blob, name: string) {
+  return shareOrDownloadBlob(blob, name, "Ranking SIFUP");
+}
+
+export async function downloadStandingsImage(rows: StandingsImageRow[]) {
+  const blob = await buildStandingsImage(rows);
+  if (blob) await shareRanking(blob, `sifup-ranking-${new Date().toISOString().slice(0, 10)}.png`);
 }

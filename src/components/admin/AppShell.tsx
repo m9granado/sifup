@@ -37,7 +37,7 @@ export function AppShell({
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       }
     };
-    const media = window.matchMedia("(max-width: 1180px)");
+    const media = window.matchMedia("(max-width: 960px)");
     const onResize = () => { if (!media.matches) { restoreFocus.current = false; setMenuOpen(false); } };
     document.addEventListener("keydown", onKeyDown);
     media.addEventListener("change", onResize);
@@ -56,14 +56,14 @@ export function AppShell({
           <Link className="mobile-brand" href="/dashboard" aria-label="SIFUP">
             <Image src="/brand/sifup-logo-preferred.png" alt="SIFUP" width={1015} height={600} />
           </Link>
-          <button ref={triggerRef} type="button" className="hamburger" aria-label="Abrir menú" aria-expanded={menuOpen} aria-controls="main-sidebar" onClick={() => setMenuOpen(true)}>
+          <button ref={triggerRef} type="button" className="hamburger" aria-label="Abrir menú" aria-expanded={menuOpen} aria-controls="main-menu" onClick={() => setMenuOpen(true)}>
             <span></span>
           </button>
         </header>
 
         <div className="menu-scrim" aria-hidden="true" onClick={() => setMenuOpen(false)}></div>
 
-        <aside id="main-sidebar" ref={sidebarRef} className="sidebar" aria-label="Menú principal" onClick={(event) => {
+        <header id="main-menu" ref={sidebarRef} className="sidebar" aria-label="Menú principal" onClick={(event) => {
           const link = (event.target as HTMLElement).closest("a[href]");
           if (menuOpen && link && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0) {
             restoreFocus.current = false;
@@ -96,7 +96,7 @@ export function AppShell({
             )}
           </div>
 
-        </aside>
+        </header>
 
         <main className="content" inert={menuOpen}>{children}</main>
       </div>

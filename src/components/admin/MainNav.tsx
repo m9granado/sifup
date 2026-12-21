@@ -22,11 +22,11 @@ export function MainNav() {
     { href: "/matches", label: "Partidos", Icon: CalendarDays },
     ...(canPlayers || canUsers ? [{ href: "/players", label: "Jugadores", Icon: Users }] : []),
     ...(canPayments ? [{ href: "/payments", label: "Pagos", Icon: WalletCards }] : []),
-    { href: "/standings", label: "Rankings", Icon: Trophy },
+    { href: "/standings", label: "Ranking", Icon: Trophy },
   ];
 
   return (
-    <nav className="main-nav">
+    <nav className="main-nav" aria-label="Secciones">
       {items.map(({ href, label, Icon }) => {
         const active = pathname === href || pathname.startsWith(`${href}/`);
         return (
