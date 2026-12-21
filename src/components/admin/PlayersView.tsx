@@ -3,15 +3,17 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ChevronLeft, ChevronRight, Clock, MessageCircle, Pencil, Plus, Save, Shield, TriangleAlert, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, MessageCircle, Pencil, Plus, Save, Shield } from "lucide-react";
 import { usePermission } from "./AuthMode";
 import { HandicapStars, AdminOnlyNotice, Button, Card, Input, Modal, PageTitle, PaymentBadge, PlayerEditorForm, PlayerMergeForm, changeRosterMembership, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
 import { removePlayerLoginAction, saveMonthlyPaymentAction, savePlayerAction, savePlayerLoginAction, setMatchPlayerPaymentStatusAction, type PlayerLoginInput } from "@/app/actions";
 import type { PlayerLogin } from "@/lib/auth";
+import { Dot, matchOutcome, outcomes } from "./MatchForm";
+import { TEAM_NAME, STANDINGS_WINDOW } from "@/lib/sifup-constants";
 import { todayInSantiago } from "@/lib/sifup-date";
-import { roleLabel, handicapFor, buildStandingsMap, computePlayerStats, pointsForMatchRow } from "@/lib/standings";
+import { roleLabel, handicapFor, buildStandingsMap, computePlayerStats, rankingMatches } from "@/lib/standings";
 import { currentMonthKey, formatCurrency, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, newPlayerId, syncSavedPlayer, upsertMonthlyPayment, upsertPlayer } from "@/lib/store";
-import type { Match, MatchPlayer, MatchResult, MonthlyPayment, Player, SifupData } from "@/lib/types";
+import type { Match, MatchPlayer, MonthlyPayment, Player, SifupData } from "@/lib/types";
 
 function pendingForMatchRow(row: MatchPlayer) {
   return Math.max(row.amountDue - row.amountPaid, 0);
@@ -288,84 +290,7 @@ function PlayerLoginForm({
   );
 }
 
-type PlayerHistoryItem = { row: MatchPlayer | undefined; match: Match; result: MatchResult | undefined };
-
-function playerHistoryDetails(item: PlayerHistoryItem, today: string) {
-  const result = item.result;
-  const row = item.row;
-  const isFutureMatch = item.match.date > today;
-  const isConfirmed = row?.attendanceStatus === "confirmed";
-  const didNotAttend = !isFutureMatch && (!row || row.attendanceStatus === "out");
-  const isPending = !didNotAttend && (!isConfirmed || !result || row?.team === "none");
-  const isDraw = isConfirmed && result?.winner === "draw" && row?.team !== "none";
-  const isWin = Boolean(isConfirmed && result && !isDraw && row?.team !== "none" && result.winner === row?.team);
-  const attendance = isFutureMatch
-    ? "Pendiente"
-    : !row || row.attendanceStatus === "out"
-    ? "No estuvo"
-    : row.attendanceStatus === "confirmed"
-      ? "Confirmado"
-      : row.attendanceStatus === "maybe"
-        ? "Tal vez"
-        : "En espera";
-  const outcome = didNotAttend ? "No estuvo" : isPending ? (isConfirmed ? "Pendiente" : attendance) : isDraw ? "Empate" : isWin ? "Victoria" : "Derrota";
-  const points = row && isConfirmed ? pointsForMatchRow(row, result) : 0;
-  return { attendance, didNotAttend, isPending, isDraw, isWin, outcome, points, debt: row ? pendingForMatchRow(row) : 0 };
-}
-
-function PlayerHistoryTable({ items, today, onToggleMatchPaid }: { items: PlayerHistoryItem[]; today: string; onToggleMatchPaid?: (row: MatchPlayer, paid: boolean) => void }) {
-  return (
-    <div className="overflow-x-auto rounded-lg border border-(--border)">
-      <table className={`w-full text-sm ${onToggleMatchPaid ? "min-w-[560px]" : "min-w-[480px]"}`}>
-        <thead className="border-b border-(--border) bg-white/[0.04] text-[10px] font-black uppercase tracking-wide text-(--muted)">
-          <tr>
-            <th className="px-3 py-2 text-left">Fecha</th>
-            <th className="px-3 py-2 text-center">Pts</th>
-            <th className="px-3 py-2 text-center">Estado</th>
-            <th className="px-3 py-2 text-center">Deuda</th>
-            {onToggleMatchPaid ? <th className="px-3 py-2 text-center">Pago</th> : null}
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => {
-            const details = playerHistoryDetails(item, today);
-            const iconClass = details.didNotAttend
-              ? "border border-white/20 bg-white/[0.03] text-(--muted)"
-              : details.isPending
-                ? "border border-white/20 bg-white/[0.03] text-(--muted)"
-                : details.isDraw
-                  ? "border border-(--gold)/45 bg-(--gold)/15 text-(--gold)"
-                  : details.isWin
-                    ? "bg-(--green) text-(--bg-deep)"
-                    : "bg-(--red)/90 text-white";
-            return (
-            <tr key={item.match.id} className={`border-b border-(--border) last:border-0 hover:bg-white/[0.04]`}>
-                <td className="px-3 py-3 font-bold text-white"><Link href={`/matches/${item.match.id}`} className="hover:underline">{item.match.date}</Link></td>
-                <td className={`px-3 py-3 text-center font-black ${details.isPending || details.didNotAttend ? "text-(--muted)" : "text-(--gold)"}`}>{details.isPending || details.didNotAttend ? "—" : `+${details.points}`}</td>
-                <td className="px-3 py-3"><span className="flex items-center justify-center gap-2"><span className={`flex h-7 w-7 items-center justify-center rounded-full ${iconClass}`} title={details.outcome}>{details.didNotAttend ? <X size={14} strokeWidth={3} /> : details.isPending ? null : details.isDraw ? <strong>−</strong> : details.isWin ? <Check size={15} strokeWidth={4} /> : <X size={14} strokeWidth={3} />}</span><span className={`text-xs font-bold ${details.isDraw ? "text-(--gold)" : "text-(--muted)"}`}>{details.outcome}</span></span></td>
-                <td className={`px-3 py-3 text-center font-bold ${details.debt > 0 ? "text-(--red)" : "text-(--muted)"}`}>{details.debt > 0 ? formatCurrency(details.debt) : item.row && item.row.amountDue > 0 && item.row.amountPaid > 0 ? <span className="text-(--green)">Pagó {formatCurrency(item.row.amountPaid)}</span> : "—"}</td>
-                {onToggleMatchPaid ? (
-                  <td className="px-3 py-2 text-center">
-                    {item.row && item.row.amountDue > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => onToggleMatchPaid(item.row as MatchPlayer, details.debt === 0)}
-                        title={details.debt === 0 ? "Deshacer pago" : "Marcar como pagado"}
-                        className={`inline-flex min-h-9 items-center justify-center rounded-md border px-2.5 text-xs font-black transition ${details.debt === 0 ? "border-(--border) bg-white/[0.04] text-(--muted) hover:bg-white/[0.1]" : "border-(--green)/45 bg-(--green)/12 text-(--green) hover:bg-(--green)/25"}`}
-                      >
-                        {details.debt === 0 ? "Deshacer" : "Marcar pagado"}
-                      </button>
-                    ) : null}
-                  </td>
-                ) : null}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+type PlayerHistoryItem = { row: MatchPlayer | undefined; match: Match };
 
 type PlayerMonthSummary = {
   monthKey: string;
@@ -378,7 +303,7 @@ type PlayerMonthSummary = {
   label: string;
   galletaDebt: number;
   monthlyDebt: number;
-  lastPaidOn?: string;
+  amount: number;
 };
 
 function monthTitle(monthKey: string) {
@@ -386,11 +311,6 @@ function monthTitle(monthKey: string) {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-function monthShortLabel(monthKey: string) {
-  return new Intl.DateTimeFormat("es-CL", { month: "short" }).format(new Date(`${monthKey}-10T12:00:00`)).replace(".", "");
-}
-
-// Un único criterio de estado de pago por mes, compartido por el bloque de comportamiento y el historial.
 function buildPlayerMonthSummaries(player: Player, history: PlayerHistoryItem[], players: Player[], monthlyPayments: MonthlyPayment[], today: string): PlayerMonthSummary[] {
   const nowMonthKey = currentMonthKey();
   const playerMonthlyPayments = monthlyPayments.filter((payment) => payment.playerId === player.id);
@@ -411,211 +331,23 @@ function buildPlayerMonthSummaries(player: Player, history: PlayerHistoryItem[],
     const isFutureMonth = monthKey > nowMonthKey;
     const payment = isMonthly ? monthlyPaymentFor(player, monthKey, playerMonthlyPayments.find((item) => item.monthKey === monthKey)) : undefined;
     const paid = payment?.paymentStatus === "paid";
-    const galletaDebt = items.reduce((sum, item) => sum + playerHistoryDetails(item, today).debt, 0);
-    const monthlyDebt = payment && !paid ? Math.max(payment.expectedAmount - payment.amountPaid, 0) : 0;
+    const galletaDebt = items.reduce((sum, item) => sum + (item.row && item.match.date <= today && item.match.status !== "suspended" ? pendingForMatchRow(item.row) : 0), 0);
+    const monthlyDebt = payment && !paid && !isFutureMonth ? Math.max(payment.expectedAmount - payment.amountPaid, 0) : 0;
     const allFuture = items.length > 0 && items.every((item) => item.match.date > today);
     const played = items.some((item) => item.row?.attendanceStatus === "confirmed" && item.match.date <= today);
     const galletaPaid = items.reduce((sum, item) => sum + (item.row?.amountPaid ?? 0), 0);
-    const paidMatchDates = items.filter((item) => (item.row?.amountPaid ?? 0) > 0).map((item) => item.match.date);
-    const lastPaidOn = [paid ? payment?.paidAt?.slice(0, 10) : undefined, ...paidMatchDates].filter(Boolean).sort().pop();
-
-    const hasDebt = galletaDebt > 0 || (isMonthly && !paid && !isFutureMonth);
-    let label: string;
-    if (isMonthly) {
-      label = paid ? "Mensualidad pagada" : isFutureMonth ? "Mes futuro" : "Mensualidad pendiente";
-    } else if (galletaDebt > 0) {
-      label = `Galleta: debe ${formatCurrency(galletaDebt)}`;
-    } else if (isFutureMonth || allFuture) {
-      label = "Por jugar";
-    } else if (!played) {
-      label = "No jugó";
-    } else {
-      label = galletaPaid > 0 ? "Galleta pagada" : "Sin deuda";
-    }
-    const tone: PlayerMonthSummary["tone"] = hasDebt
-      ? "debt"
-      : isMonthly
-        ? (paid ? "paid" : "neutral")
-        : (isFutureMonth || allFuture || !played ? "neutral" : "paid");
-    return { monthKey, items, isMonthly, isFutureMonth, paid, paidAt: payment?.paidAt, tone, label, galletaDebt, monthlyDebt, lastPaidOn };
+    const amount = (payment?.expectedAmount ?? 0) + galletaPaid + galletaDebt;
+    const hasDebt = monthlyDebt + galletaDebt > 0;
+    const tone = hasDebt ? "debt" : paid || galletaPaid > 0 ? "paid" : "neutral";
+    const label = hasDebt ? "Pendiente" : tone === "paid" ? "Pagado" : isFutureMonth || allFuture ? "Próximo" : played ? "Sin deuda" : "No jugó";
+    return { monthKey, items, isMonthly, isFutureMonth, paid, paidAt: payment?.paidAt, tone, label, galletaDebt, monthlyDebt, amount };
   });
 }
 
-const monthToneClass = {
-  paid: "border-(--green)/45 bg-(--green)/12 text-(--green)",
-  debt: "border-(--red)/45 bg-(--red)/12 text-(--red)",
-  neutral: "border-(--border) bg-white/[0.04] text-(--muted)",
-} as const;
-
-function MonthToneIcon({ tone, size = 14 }: { tone: PlayerMonthSummary["tone"]; size?: number }) {
-  if (tone === "paid") return <Check size={size} strokeWidth={3} aria-hidden="true" />;
-  if (tone === "debt") return <TriangleAlert size={size} strokeWidth={2.5} aria-hidden="true" />;
-  return <Clock size={size} strokeWidth={2.5} aria-hidden="true" />;
+const shortDate = new Intl.DateTimeFormat("es-CL", { day: "numeric", month: "short", year: "2-digit" });
+function gameDate(date: string) {
+  return shortDate.format(new Date(`${date}T12:00:00`)).replaceAll(".", "");
 }
-
-function openMonthSection(monthKey: string) {
-  const section = document.getElementById(`mes-${monthKey}`);
-  if (section instanceof HTMLDetailsElement) section.open = true;
-}
-
-function PlayerPaymentBehavior({ stats, summaries }: { stats: ReturnType<typeof computePlayerStats>; summaries: PlayerMonthSummary[] }) {
-  const hasDebt = stats.pendingDebt > 0;
-  const debtEntries = summaries.flatMap((summary) => [
-    ...(summary.galletaDebt > 0 ? [{ monthKey: summary.monthKey, kind: summary.isMonthly ? "Galleta (mes oficial)" : "Galleta", amount: summary.galletaDebt }] : []),
-    ...(summary.monthlyDebt > 0 ? [{ monthKey: summary.monthKey, kind: "Mensualidad", amount: summary.monthlyDebt }] : []),
-  ]);
-  const evaluated = summaries.filter((summary) => summary.tone !== "neutral");
-  const onTime = evaluated.filter((summary) => summary.tone === "paid").length;
-  const lastPaidOn = summaries.map((summary) => summary.lastPaidOn).filter(Boolean).sort().pop();
-  const oldestDebt = debtEntries.map((entry) => entry.monthKey).sort()[0];
-  const recent = summaries.slice(0, 6).reverse();
-  const tint = hasDebt ? "border-(--red)/30 bg-(--red)/10" : "border-(--green)/30 bg-(--green)/10";
-  const accent = hasDebt ? "text-(--red)" : "text-(--green)";
-
-  return (
-    <Card className={`mt-4 space-y-4 ${tint}`}>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-black uppercase tracking-wide text-(--muted)">Comportamiento de pagos</p>
-          <p className={`mt-1 text-sm font-black uppercase tracking-wide ${accent}`}>{hasDebt ? "Con deuda" : "Al dia"}</p>
-        </div>
-        <p className={`text-4xl font-black leading-none ${accent}`}>{formatCurrency(stats.pendingDebt)}</p>
-      </div>
-
-      {debtEntries.length > 0 ? (
-        <ul className="space-y-1.5">
-          {debtEntries.map((entry) => (
-            <li key={`${entry.monthKey}-${entry.kind}`}>
-              <a href={`#mes-${entry.monthKey}`} onClick={() => openMonthSection(entry.monthKey)} className="flex items-center justify-between gap-3 rounded-md border border-(--red)/25 bg-black/20 px-3 py-2 text-sm font-bold text-white transition hover:bg-black/30">
-                <span>{monthTitle(entry.monthKey)} <span className="text-(--muted)">· {entry.kind}</span></span>
-                <span className="text-(--red)">{formatCurrency(entry.amount)}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      <dl className="grid grid-cols-3 gap-2 text-center">
-        <div className="rounded-md bg-black/20 px-2 py-2">
-          <dt className="text-[11px] font-bold text-(--muted)">Meses al dia</dt>
-          <dd className="mt-0.5 text-base font-black text-white">{onTime} de {evaluated.length}</dd>
-        </div>
-        <div className="rounded-md bg-black/20 px-2 py-2">
-          <dt className="text-[11px] font-bold text-(--muted)">Ultimo pago</dt>
-          <dd className="mt-0.5 text-base font-black text-white">{lastPaidOn ?? "—"}</dd>
-        </div>
-        <div className="rounded-md bg-black/20 px-2 py-2">
-          <dt className="text-[11px] font-bold text-(--muted)">Deuda mas antigua</dt>
-          <dd className="mt-0.5 text-base font-black text-white">{oldestDebt ? monthTitle(oldestDebt) : "—"}</dd>
-        </div>
-      </dl>
-
-      {recent.length > 0 ? (
-        <div>
-          <p className="mb-2 text-[11px] font-bold text-(--muted)">Ultimos {recent.length} meses</p>
-          <ol className="flex gap-2">
-            {recent.map((summary) => (
-              <li key={summary.monthKey} className="flex flex-1 flex-col items-center gap-1">
-                <a
-                  href={`#mes-${summary.monthKey}`}
-                  onClick={() => openMonthSection(summary.monthKey)}
-                  title={`${monthLabel(summary.monthKey)}: ${summary.label}`}
-                  aria-label={`${monthLabel(summary.monthKey)}: ${summary.label}`}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full border ${monthToneClass[summary.tone]}`}
-                >
-                  <MonthToneIcon tone={summary.tone} />
-                </a>
-                <span className="text-[11px] font-bold capitalize text-(--muted)">{monthShortLabel(summary.monthKey)}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
-      ) : null}
-    </Card>
-  );
-}
-
-function PlayerMonthlyHistory({
-  summaries,
-  isAdmin,
-  today,
-  onToggleRoster,
-  onTogglePaid,
-  onToggleMatchPaid,
-  onCancelGalleta,
-}: {
-  summaries: PlayerMonthSummary[];
-  isAdmin: boolean;
-  today: string;
-  onToggleRoster: (monthKey: string, shouldBeMonthly: boolean) => void;
-  onTogglePaid: (monthKey: string, paid: boolean) => void;
-  onToggleMatchPaid: (row: MatchPlayer, paid: boolean) => void;
-  onCancelGalleta: (monthKey: string) => void;
-}) {
-  if (summaries.length === 0) return <p className="text-sm text-(--muted)">Todavia no jugo ningun partido.</p>;
-
-  const nowMonthKey = currentMonthKey();
-
-  return (
-    <div className="space-y-3">
-      {summaries.map((summary) => {
-        const { monthKey, items, isMonthly, isFutureMonth, paid } = summary;
-        const chipTone: PlayerMonthSummary["tone"] = isMonthly ? (paid ? "paid" : isFutureMonth ? "neutral" : "debt") : summary.tone;
-        const chipClass = `inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-black ${monthToneClass[chipTone]}`;
-        const paidTitle = paid ? `Pagado${summary.paidAt ? ` el ${summary.paidAt.slice(0, 10)}` : ""}` : isFutureMonth ? "Mes futuro" : "Pendiente";
-        // Abiertos: mes actual/futuro y cualquier mes con deuda. Los meses anteriores al dia quedan colapsados.
-        const defaultOpen = monthKey >= nowMonthKey || summary.tone === "debt";
-        const showAdminControls = isAdmin;
-
-        return (
-          <details key={monthKey} id={`mes-${monthKey}`} open={defaultOpen} className="group scroll-mt-44 rounded-lg border border-(--border) bg-white/[0.02]">
-            <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-2 p-3 [&::-webkit-details-marker]:hidden">
-              <div className="flex items-center gap-2">
-                <ChevronRight size={16} aria-hidden="true" className="text-(--muted) transition-transform group-open:rotate-90" />
-                <h3 className="text-sm font-black uppercase tracking-wide text-white">{monthLabel(monthKey)}</h3>
-                <span className="rounded border border-(--border) px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-(--muted)">{isMonthly ? "Oficial" : "Galleta"}</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={chipClass} title={isMonthly ? paidTitle : undefined}>
-                  <MonthToneIcon tone={chipTone} size={13} />
-                  {summary.label}
-                </span>
-                {isMonthly && summary.galletaDebt > 0 ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-(--gold)/45 bg-(--gold)/12 px-3 py-1.5 text-xs font-black text-(--gold)" title="Tiene una galleta pendiente aunque el mes es de mensualidad">
-                    <TriangleAlert size={13} strokeWidth={2.5} aria-hidden="true" />
-                    + Galleta {formatCurrency(summary.galletaDebt)} pendiente
-                  </span>
-                ) : null}
-              </div>
-            </summary>
-            <div className="space-y-2 px-3 pb-3">
-              {showAdminControls ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-(--border) bg-white/[0.03] px-2.5 text-xs font-bold text-(--muted)">
-                    <input type="checkbox" className="h-4 w-4 accent-(--cyan)" checked={isMonthly} onChange={(event) => onToggleRoster(monthKey, event.target.checked)} />
-                    Mensual este mes
-                  </label>
-                  {isMonthly && summary.galletaDebt > 0 ? (
-                    <button type="button" onClick={() => onCancelGalleta(monthKey)} title="La mensualidad cubre los partidos del mes: deja la galleta pendiente en $0" className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-(--gold)/45 bg-(--gold)/12 px-3 text-xs font-black text-(--gold) transition hover:bg-(--gold)/25">
-                      Cancelar galleta ({formatCurrency(summary.galletaDebt)})
-                    </button>
-                  ) : null}
-                  {isMonthly && !isFutureMonth ? (
-                    <button type="button" title={paidTitle} onClick={() => onTogglePaid(monthKey, paid)} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-(--border) bg-white/[0.06] px-3 text-xs font-black text-white transition hover:bg-white/[0.12]">
-                      {paid ? "Marcar mensualidad como pendiente" : "Marcar mensualidad como pagada"}
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-              {items.length > 0 ? <PlayerHistoryTable items={items} today={today} onToggleMatchPaid={isAdmin ? onToggleMatchPaid : undefined} /> : <p className="px-1 text-sm text-(--muted)">Sin partidos registrados este mes.</p>}
-            </div>
-          </details>
-        );
-      })}
-    </div>
-  );
-}
-
 
 const linkButtonClass = "inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3 text-sm font-bold transition bg-white/[0.06] text-white hover:bg-white/[0.12] border-(--border)";
 
@@ -629,6 +361,10 @@ export function PlayerDetailPage({
   const canPayments = usePermission("payments");
   const { data, commit } = useSifupData(initialData);
   const [error, setError] = useState("");
+  const [tab, setTab] = useState("Partidos");
+  const [showSchedule, setShowSchedule] = useState(false);
+  const [hideAbsent, setHideAbsent] = useState(false);
+  const [manage, setManage] = useState("");
   const player = data.players.find((item) => item.id === id);
   if (!player) return <PageTitle title="Jugador no encontrado" description="No existe en la base de datos." />;
 
@@ -638,7 +374,6 @@ export function PlayerDetailPage({
   const history = data.matches.map((match) => ({
     match,
     row: data.matchPlayers.find((row) => row.matchId === match.id && matchRowBelongsToPlayer(row, player, data.players)),
-    result: data.results.find((item) => item.matchId === match.id),
   }));
   const editHref = `/players/${player.id}/edit`;
   const today = todayInSantiago();
@@ -676,56 +411,127 @@ export function PlayerDetailPage({
       .catch((err) => setError(err instanceof Error ? err.message : "No se pudo registrar el pago."));
   }
 
+  const finance = Boolean(data.clubFinance.id);
+  const monthly = finance && isPlayerMonthlyForMonth(id, currentMonthKey(), data.players, data.monthlyPayments);
+  const debt = monthSummaries.reduce((sum, m) => sum + m.monthlyDebt + m.galletaDebt, 0);
+  const nextFee = [...monthSummaries].reverse().find((m) => m.isFutureMonth && m.isMonthly && !m.paid);
+  const selected = canPayments && finance ? monthSummaries.find((m) => m.monthKey === manage) : undefined;
+  const tabs = ["Partidos", ...(finance ? ["Pagos"] : []), ...(canManageLogins ? ["Cuenta"] : [])];
+  const completed = rankingMatches(data.matches, data.results, data.matchTeams, Infinity);
+  const finished = new Set(completed.map((m) => m.id));
+  const recent = completed.slice(0, STANDINGS_WINDOW);
+  const appearances = new Map(stats.appearances.map((row) => [row.matchId, row]));
+  const upcoming = history.filter(({ match }) => match.date >= today && !finished.has(match.id) && match.status !== "suspended" && match.status !== "played")
+    .sort((a, b) => (a.match.date + a.match.time).localeCompare(b.match.date + b.match.time));
+  const games = history.filter(({ match }) => !upcoming.some((item) => item.match.id === match.id))
+    .sort((a, b) => (b.match.date + b.match.time).localeCompare(a.match.date + a.match.time))
+    .map(({ match }) => {
+      const row = appearances.get(match.id);
+      const absent = finished.has(match.id) && !row;
+      const outcome = finished.has(match.id) ? matchOutcome(match, row, data) : "none";
+      const team = data.matchTeams.find((t) => t.id === row?.teamId)?.name ?? (row && row.team !== "none" ? TEAM_NAME[row.team] : "—");
+      return { match, absent, outcome, team, ranked: recent.some((m) => m.id === match.id) };
+    }).filter((game) => !hideAbsent || !game.absent);
+
   return (
-    <>
-      <header className="player-head flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-(--gold)/45 bg-(--gold)/15 text-lg font-black text-(--gold)" aria-hidden="true">
-            {player.name.charAt(0).toUpperCase()}
-          </span>
-          <div className="min-w-0">
-            <h1 className="truncate text-xl font-black uppercase leading-tight tracking-tight text-white sm:text-2xl">{player.name}</h1>
-            <p className="flex items-center gap-2 text-xs font-bold text-(--muted)">
-              {data.clubFinance.id ? <span className={`rounded border px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide ${isPlayerMonthlyForMonth(player.id, currentMonthKey(), data.players, data.monthlyPayments) ? "border-(--gold)/45 text-(--gold)" : "border-(--border) text-(--muted)"}`}>
-                {isPlayerMonthlyForMonth(player.id, currentMonthKey(), data.players, data.monthlyPayments) ? "Oficial" : "Galleta"}
-              </span> : null}
-              <span className="truncate">{player.nickname || "Sin pseudonimo"}</span>
-            </p>
+    <div className="mx-auto max-w-[1000px]">
+      <p className="text-sm text-(--muted)"><Link href="/players" className="hover:underline">Jugadores</Link>　/　Ficha individual</p>
+      <header className="my-5 flex items-center gap-3">
+        <span aria-hidden="true" className="hidden size-14 shrink-0 place-items-center rounded-full border border-lime-400/25 bg-[#1e311c] text-2xl font-bold text-(--lime) min-[380px]:grid">{player.name[0]?.toUpperCase()}</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold wrap-anywhere sm:text-4xl">{player.name}</h1>
+            {finance && <span className="rounded-md border border-(--border) px-2 py-1 text-xs text-(--muted)">{monthly ? "Oficial" : "Galleta"}</span>}
           </div>
+          <p className="mt-1 text-sm text-(--muted)">Posición: <b className="text-(--lime)">{roleLabel(player)}</b>{player.nickname && player.nickname !== player.name && ` · ${player.nickname}`}</p>
         </div>
-        {isAdmin ? <Link href={editHref} className={`${linkButtonClass} h-9 px-2.5`} aria-label="Editar jugador"><Pencil size={16} /><span className="hidden sm:inline">Editar</span></Link> : null}
+        {isAdmin && <Link href={editHref} className={linkButtonClass} aria-label="Editar jugador"><Pencil size={16} /><span className="hidden sm:inline">Editar</span></Link>}
       </header>
-      {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
-      {data.clubFinance.id ? <PlayerPaymentBehavior stats={stats} summaries={monthSummaries} /> : null}
-      <section className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-(--gold)/25 bg-white/[0.03] px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-(--gold)/45 bg-(--gold)/15 text-base font-black text-(--gold)">
-            {standing ? `#${standing.rank}` : "—"}
-          </span>
-          <div className="min-w-0">
-            <p className="text-[11px] font-black uppercase tracking-[0.18em] text-(--gold)">Ranking</p>
-            <p className="truncate text-sm font-semibold text-(--muted)">{player.nickname || player.name} · {stats.played} PJ · {stats.form} · {stats.winRate}%</p>
+      <div className={`grid gap-4 ${finance ? "min-[900px]:grid-cols-[1.65fr_1fr]" : ""}`}>
+        <section className="panel space-y-4 p-4 sm:p-5" style={{ background: "linear-gradient(115deg,#102722,#0d1b18)" }}>
+          <div className="flex items-center justify-between">
+            <h2 className="font-bold sm:text-lg">Últimos {STANDINGS_WINDOW} partidos</h2>
+            <Link className="flex items-center text-sm text-(--lime)" href="/standings">Ranking <ChevronRight size={16} /></Link>
           </div>
+          <div className="grid grid-cols-3 gap-2 text-xs text-(--muted) min-[440px]:grid-cols-[1fr_1fr_1fr_auto] sm:text-sm">
+            <div>Ranking<strong className="block text-2xl text-(--gold) sm:text-3xl">{standing ? `#${standing.rank}` : "—"}</strong></div>
+            <div>Puntos<strong className="block text-2xl text-white sm:text-3xl">{stats.points}</strong></div>
+            <div>Jugados<strong className="block text-2xl text-white sm:text-3xl">{stats.played}</strong></div>
+            <div className="col-span-full flex items-center gap-3 min-[440px]:col-span-1 min-[440px]:block">Racha
+              <div className="flex min-h-8 items-center gap-1">{recent.map((m) => <Dot key={m.id} date={gameDate(m.date)} value={matchOutcome(m, appearances.get(m.id), data)} />)}</div>
+            </div>
+          </div>
+          <p className="text-sm text-(--muted)">{stats.wins} G · {stats.draws} E · {stats.losses} P</p>
+        </section>
+        {finance && <section className="panel flex flex-col justify-between gap-3 p-4 sm:p-5">
+          <div className="flex items-center justify-between"><h2 className="font-bold sm:text-lg">{monthly ? "Mensualidad" : "Pagos"}</h2>
+            <span className={`rounded-md px-2 py-1 text-xs font-semibold ${debt ? "bg-orange-300/10 text-orange-200" : "bg-emerald-300/10 text-emerald-300"}`}>{debt ? "Pendiente" : "Al día"}</span>
+          </div>
+          <p className="text-sm text-(--muted)">Saldo pendiente <strong className="block text-2xl text-white">{formatCurrency(debt)}</strong></p>
+          {nextFee && <p className="border-t border-(--border) pt-3 text-sm text-(--muted)">Próxima cuota · {monthTitle(nextFee.monthKey)} · {formatCurrency(nextFee.amount)}</p>}
+        </section>}
+      </div>
+      <div className="my-4 flex gap-5 border-b border-(--border)">
+        {tabs.map((name) => <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)} className="cursor-pointer border-b-3 border-transparent px-1 py-3 text-sm font-semibold text-(--muted) hover:text-white aria-pressed:border-(--lime) aria-pressed:text-(--lime)">{name}</button>)}
+      </div>
+      {tab === "Partidos" && <section className="panel px-3 py-4 sm:px-6">
+        {upcoming.slice(0, showSchedule ? upcoming.length : 1).map(({ match }, i) => <Link key={match.id} href={`/matches/${match.id}`} className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-(--border) pb-4 text-sm hover:underline">
+          <span className="text-(--muted)">{i ? "Programado" : "Próximo partido"}</span><span>{gameDate(match.date)} · {match.time.slice(0, 5)} ›</span>
+        </Link>)}
+        {upcoming.length > 1 && <button type="button" aria-expanded={showSchedule} onClick={() => setShowSchedule(!showSchedule)} className="mb-1 min-h-9 cursor-pointer text-sm text-(--lime) hover:underline">
+          {showSchedule ? "Ocultar próximas fechas" : "Ver próximas fechas"}
+        </button>}
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+          <h2 className="font-bold sm:text-lg">Historial</h2>
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-(--muted)">
+            <input type="checkbox" className="size-4 accent-(--lime)" checked={hideAbsent} onChange={(e) => setHideAbsent(e.target.checked)} /> Ocultar ausencias
+          </label>
         </div>
-        <p className="shrink-0 text-3xl font-black leading-none text-(--gold)">{stats.points}<span className="ml-1 text-sm text-(--gold)/70">pts</span></p>
-      </section>
-      {canManageLogins ? <PlayerAccessCard playerId={player.id} playerLogin={playerLogin} editHref={editHref} /> : null}
-      {data.clubFinance.id ? <Card className="mt-4 space-y-3">
-        <div>
-          <p className="text-xs font-black uppercase tracking-wide text-(--muted)">Trayectoria</p>
-          <h2 className="mt-1 text-xl font-black text-white">Historial de pagos y partidos</h2>
+        {!games.length && <p className="text-sm text-(--muted)">Sin partidos para mostrar.</p>}
+        {games.map(({ match, absent, outcome, team, ranked }) => {
+          const [, label, points] = outcomes[outcome];
+          const pending = !absent && outcome === "none";
+          return <Link key={match.id} href={`/matches/${match.id}`} className="grid min-h-15 grid-cols-[44px_1.4fr_1fr_auto_12px] items-center gap-1 border-t border-(--border) text-xs tabular-nums hover:bg-white/5 sm:grid-cols-[1fr_1.5fr_2fr_1fr_16px] sm:gap-3 sm:text-base">
+            <time dateTime={match.date} className={ranked ? "font-bold" : "font-normal text-(--muted)"}>{gameDate(match.date)}</time>
+            <span className={`flex flex-wrap items-center gap-1 sm:gap-2 ${absent ? "text-orange-200" : ""}`}>
+              {!pending && <Dot value={outcome} />}
+              {absent ? "No asistió" : pending ? match.status === "suspended" ? "Suspendido" : "Pendiente" : label}
+            </span>
+            <span className="text-(--muted) wrap-anywhere">{team}</span>
+            <span className={`text-right ${ranked && !absent ? "font-bold text-(--gold)" : "font-normal text-(--muted)"}`}>{pending ? "—" : `${points > 0 ? "+" : ""}${points} ${points === 1 ? "pt" : "pts"}`}</span>
+            <ChevronRight className="text-(--muted)" size={14} />
+          </Link>;
+        })}
+      </section>}
+      {tab === "Pagos" && finance && <section className="panel px-4 py-2 sm:px-6">
+        {!monthSummaries.length && <p className="py-4 text-sm text-(--muted)">Sin pagos registrados.</p>}
+        {monthSummaries.map((m) => <div key={m.monthKey} className="flex flex-wrap items-center gap-2 border-b border-(--border) py-4 text-xs last:border-0 sm:gap-5 sm:text-base">
+          <div className="flex-1">{monthTitle(m.monthKey)}
+            <p className="text-xs text-(--muted)">{m.isMonthly ? "Mensualidad" : "Por partido"}{m.paidAt && m.paid && ` · ${new Date(m.paidAt).toLocaleDateString("es-CL", { timeZone: "America/Santiago" })}`}</p>
+          </div>
+          <span className={m.tone === "paid" ? "text-emerald-300" : m.tone === "debt" ? "text-orange-200" : "text-(--muted)"}>{m.label}</span>
+          <span className="min-w-14 text-right tabular-nums sm:min-w-24">{formatCurrency(m.monthlyDebt + m.galletaDebt || m.amount)}</span>
+          {canPayments && <button className="min-h-11 min-w-11 cursor-pointer px-1 text-(--lime) hover:underline" aria-label={`Gestionar ${monthTitle(m.monthKey)}`} onClick={() => { setError(""); setManage(m.monthKey); }}><span className="hidden sm:inline">Gestionar</span> ›</button>}
+        </div>)}
+      </section>}
+      {selected && <Modal title={`${player.name} · ${monthTitle(selected.monthKey)}`} onClose={() => setManage("")}>
+        <div className="space-y-4">
+          {error && <p role="alert" className="text-orange-200">{error}</p>}
+          <label className="flex min-h-11 items-center gap-2">
+            <input type="checkbox" checked={selected.isMonthly} onChange={(e) => toggleMonthlyRoster(selected.monthKey, e.target.checked)} /> Mensual este mes
+          </label>
+          {selected.isMonthly && !selected.isFutureMonth && <Button variant="secondary" onClick={() => toggleMonthlyPaid(selected.monthKey, selected.paid)}>
+            Marcar mensualidad como {selected.paid ? "pendiente" : "pagada"}
+          </Button>}
+          {selected.isMonthly && selected.galletaDebt > 0 && <Button variant="secondary" onClick={() => cancelMonthGalletas(selected.monthKey)}>Cancelar galleta ({formatCurrency(selected.galletaDebt)})</Button>}
+          {selected.items.map(({ match, row }) => row && row.amountDue > 0 && <div key={match.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span>{gameDate(match.date)} · {formatCurrency(row.amountDue)}</span>
+            <Button variant="secondary" onClick={() => toggleMatchPaid(row, pendingForMatchRow(row) === 0)}>{pendingForMatchRow(row) ? "Marcar pagado" : "Marcar pendiente"}</Button>
+          </div>)}
         </div>
-        <PlayerMonthlyHistory
-          summaries={monthSummaries}
-          today={today}
-          isAdmin={canPayments}
-          onToggleRoster={toggleMonthlyRoster}
-          onTogglePaid={toggleMonthlyPaid}
-          onToggleMatchPaid={toggleMatchPaid}
-          onCancelGalleta={cancelMonthGalletas}
-        />
-      </Card> : <Card className="mt-4 space-y-3"><h2 className="text-xl font-black text-white">Historial de partidos</h2><ul>{history.filter(item => item.row).map(item => <li key={item.match.id}><Link href={`/matches/${item.match.id}`}>{item.match.date} · {item.match.location}</Link></li>)}</ul></Card>}
-    </>
+      </Modal>}
+      {tab === "Cuenta" && canManageLogins && <PlayerAccessCard playerId={player.id} playerLogin={playerLogin} editHref={editHref} />}
+    </div>
   );
 }
 

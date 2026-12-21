@@ -1,0 +1,311 @@
+.playerdemo {
+  max-width: 1000px;
+  margin: auto;
+}
+main:has(.playerdemo) {
+  padding-top: 10px;
+}
+.trail .flat {
+  font-size: 13px;
+  padding: 5px;
+}
+.identity {
+  margin: 10px 0 24px;
+}
+.identity .right {
+  gap: 16px;
+}
+.identity h1 {
+  font-size: 34px;
+  margin-bottom: 3px;
+}
+.avatar {
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  color: var(--l);
+  background: #1e311c;
+  border: 1px solid #a3e63544;
+  font-size: 28px;
+  font-weight: 700;
+}
+.pgrid {
+  display: grid;
+  grid-template-columns: 1.65fr 1fr;
+  gap: 16px;
+}
+.pgrid article {
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+}
+.playerdemo h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.performance {
+  background: linear-gradient(115deg, #102722, #0d1b18);
+}
+.metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  align-items: start;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.metrics strong,
+.metrics .dots {
+  height: 41px;
+  display: flex;
+  align-items: center;
+  font-size: 29px;
+  margin-top: 4px;
+}
+.playerdemo .flat.lime {
+  font-size: 14px;
+  padding: 0 4px;
+}
+.balance .amount strong {
+  font-size: 27px;
+}
+.balance .future {
+  padding-top: 13px;
+  border-top: 1px solid var(--b);
+  font-size: 14px;
+  color: var(--m);
+}
+.ptabs {
+  display: flex;
+  gap: 25px;
+  margin: 20px 0 16px;
+  border-bottom: 1px solid var(--b);
+}
+.ptabs button {
+  border: none;
+  background: none;
+  border-radius: 0;
+  padding: 12px 3px;
+  color: var(--m);
+  border-bottom: 3px solid transparent;
+}
+.ptabs button.chosen {
+  border-color: var(--l);
+  color: var(--l);
+}
+.ptabs button:hover {
+  color: white;
+}
+.nextgame {
+  padding: 0 0 15px;
+  border-bottom: 1px solid var(--b);
+  margin-bottom: 20px;
+}
+.historytitle {
+  margin-bottom: 8px;
+}
+.playername, .historytitle label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.fieldrole { color: var(--m); font-size: 14px; }
+.fieldrole b { color: var(--l); }
+.historytitle { flex-wrap: wrap; }
+.historytitle label { color: var(--m); cursor: pointer; font-size: 14px; min-height: 44px; }
+.historytitle input { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--l); }
+.game.missed, .game.missed .gold { color: var(--m); }
+.game.missed > span:nth-child(2) { color: #ffc7a4; font-weight: 650; }
+.game.historical > b,
+.game.historical.missed > span:nth-child(2) {
+  font-weight: 400;
+}
+.game.historical > b { color: var(--m); }
+.installment {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 30% 23%;
+  gap: 6px;
+  border-bottom: 1px solid var(--b);
+  padding: 14px 0;
+  font-variant-numeric: tabular-nums;
+}
+.installment .paid { color: #81efbb; }
+.installment > b { text-align: right; }
+@container (max-width: 600px) {
+  .playerdemo .fieldrole, .historytitle label, .installment { font-size: 13px; }
+  .playerdemo .historytitle h2 { font-size: 15px; }
+  .playerdemo .identity .right { gap: 8px; }
+  .playerdemo .identity button { font-size: 13px; padding: 6px 9px; }
+  .playerdemo .historytitle { gap: 3px; }
+}
+@container (max-width: 370px) {
+  .playerdemo .avatar { display: none; }
+  .playerdemo .game.missed > span:nth-child(2) { font-size: 12px; gap: 2px; }
+}
+.playerdemo .game {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 2fr 1fr 10px;
+  min-height: 62px;
+  border-top: 1px solid var(--b);
+  border-bottom: none;
+}
+.game span:nth-child(2) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.game .gold {
+  text-align: right;
+  padding-right: 8px;
+}
+.playerdemo .game:hover {
+  text-decoration: none;
+  background: #ffffff08;
+}
+.game > span:last-child {
+  font-size: 21px;
+  color: var(--m);
+}
+.account p {
+  margin: 8px 0 0;
+}
+.tag.late {
+  color: #ffc7a4;
+  background: #553526;
+}
+select {
+  display: block;
+  width: 100%;
+  margin-bottom: 20px;
+  padding: 12px;
+  border-radius: 8px;
+  font: inherit;
+}
+@container (max-width:850px) {
+  .pgrid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .pgrid article {
+    padding: 14px 16px;
+    gap: 8px;
+  }
+  .balance .future {
+    padding-top: 8px;
+  }
+  .balance .amount strong {
+    font-size: 22px;
+  }
+  .playerdemo .identity {
+    margin: 5px 0 16px;
+  }
+  .account {
+    align-items: start;
+    flex-direction: column;
+  }
+}
+@container (max-width:600px) {
+  nav {
+    display: flex;
+    padding: 0 2%;
+    gap: 0;
+    justify-content: space-around;
+  }
+  nav img {
+    display: none;
+  }
+  nav button {
+    font-size: 13px;
+    padding: 6px 5px;
+  }
+  .avatar {
+    height: 48px;
+    width: 48px;
+    font-size: 22px;
+  }
+  .identity h1 {
+    font-size: 26px;
+  }
+  .identity .right {
+    gap: 10px;
+  }
+  .playerdemo h2 {
+    font-size: 16px;
+  }
+  .playerdemo small,
+  .trail .flat {
+    font-size: 12px;
+  }
+  .playerdemo .flat.lime {
+    font-size: 13px;
+  }
+  .metrics {
+    gap: 6px;
+  }
+  .metrics strong,
+  .metrics .dots {
+    font-size: 23px;
+    height: 30px;
+  }
+  .ptabs {
+    margin: 12px 0;
+    gap: 20px;
+  }
+  .ptabs button {
+    font-size: 14px;
+  }
+  .playerdemo .game {
+    font-size: 13px;
+    grid-template-columns: 43px 1.35fr 1fr 44px 7px;
+    gap: 4px;
+  }
+  .game span:nth-child(2) {
+    gap: 4px;
+  }
+  .game .gold {
+    padding: 0;
+  }
+  .game small {
+    font-size: 11px;
+  }
+  .game span:nth-child(3) {
+    font-size: 12px;
+  }
+  .nextgame b {
+    font-size: 13px;
+  }
+  #playerContent {
+    padding: 14px;
+  }
+  .playerdemo .game {
+    min-height: 58px;
+  }
+}
+@container (max-width:370px) {
+  .metrics {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+  .metrics > div:last-child {
+    display: flex;
+    grid-column: 1/-1;
+    align-items: center;
+    gap: 12px;
+  }
+  .playerdemo .game {
+    grid-template-columns: 39px 1.4fr 1fr 43px 6px;
+  }
+  .game span:nth-child(2) {
+    flex-wrap: wrap;
+  }
+  .trail small {
+    font-size: 11px;
+  }
+  nav button {
+    font-size: 12px;
+    padding: 5px 3px;
+  }
+}

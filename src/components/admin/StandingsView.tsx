@@ -7,22 +7,13 @@ import { usePermission } from "./AuthMode";
 import { Button, Modal, PlayerEditorForm, useSifupData, type InitialDataProps } from "./ui";
 import { savePlayerAction } from "@/app/actions";
 import Image from "next/image";
-import { WIN_POINTS, DRAW_POINTS, LOSS_POINTS, STANDINGS_WINDOW, TEAM_NAME } from "@/lib/sifup-constants";
-import { calculateRoyalRecord, computePlayerStats, pointsForMatchRow, rankingMatches } from "@/lib/standings";
+import { STANDINGS_WINDOW, TEAM_NAME } from "@/lib/sifup-constants";
+import { computePlayerStats, rankingMatches } from "@/lib/standings";
 import { currentMonthKey, isPlayerMonthlyForMonth, nextMatch, syncSavedPlayer } from "@/lib/store";
 import { buildStandingsImage, downloadBlob, shareRanking, type FormResult } from "@/lib/teams-image";
 import type { PaymentPlan, Player } from "@/lib/types";
 
-const outcomes = {
-  win: ["✓", "Ganó", WIN_POINTS], loss: ["×", "Perdió", LOSS_POINTS],
-  draw: ["−", "Empató", DRAW_POINTS], none: ["", "No jugó", 0],
-} as const;
-
-function Dot({ value, date }: { value: FormResult; date?: string }) {
-  const [symbol, label] = outcomes[value];
-  const title = date ? `${date}: ${label}` : label;
-  return <span className={`rank-dot ${value}`} role="img" title={title} aria-label={title}>{symbol}</span>;
-}
+import { Dot, outcomes, matchOutcome } from "./MatchForm";
 
 function RankingPreview({ blob, close }: { blob: Blob; close: () => void }) {
   const [url, setUrl] = useState("");
@@ -60,14 +51,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
     const month = currentMonthKey();
     return data.players.map((player) => {
       const stats = computePlayerStats(player, data);
-      const form = matches.map((match): FormResult => {
-        const appearance = stats.appearances.find((row) => row.matchId === match.id);
-        if (!appearance) return "none";
-        const points = match.matchFormat === "rey_de_la_cancha"
-          ? calculateRoyalRecord([appearance], data.matchTeams).points
-          : pointsForMatchRow(appearance, data.results.find((item) => item.matchId === match.id));
-        return points === WIN_POINTS ? "win" : points === DRAW_POINTS ? "draw" : points === LOSS_POINTS ? "loss" : "none";
-      });
+      const form = matches.map((match) => matchOutcome(match, stats.appearances.find((row) => row.matchId === match.id), data));
       const plan: PaymentPlan | undefined = data.clubFinance.id
         ? isPlayerMonthlyForMonth(player.id, month, data.players, data.monthlyPayments) ? "monthly" : "perMatch"
         : undefined;
