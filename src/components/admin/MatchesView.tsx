@@ -89,7 +89,7 @@ export function MatchesPage({ initialData }: InitialDataProps) {
     <>
       <PageTitle
         title="Partidos"
-        description="Tu próxima fecha y el historial del equipo, por mes."
+        description="Tu próxima fecha y el historial del equipo."
         action={
           isAdmin ? (
             <div className="flex flex-wrap gap-2">

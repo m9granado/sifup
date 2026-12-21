@@ -11,7 +11,7 @@ import { getSql, hasDatabaseUrl } from "./db";
 import { COURT_COST, PER_MATCH_AMOUNT, squadTargetFor } from "./sifup-constants";
 import { monthKey } from "./sifup-date";
 import { mergedReceipt, parsePaymentReceipt } from "./payment-receipt";
-import { planRosterClose, rosterCloseProposal, type RosterCloseChoice, type RosterCloseResult } from "./store";
+import { playerForMatchRow, skipsOfficial, planRosterClose, rosterCloseProposal, type RosterCloseChoice, type RosterCloseResult } from "./store";
 import type { ClubExpense, CourtPayment, Match, MatchGame, MatchPlayer, MatchResult, MatchTeam, MonthlyPayment, Player, SifupData } from "./types";
 
 function iso(value: Date | string) {
@@ -166,6 +166,21 @@ export async function getMatchShortList(): Promise<Pick<Match, "id" | "date">[]>
   return rows.map(({ id, match_date }) => ({ id, date: dateOnly(match_date) }));
 }
 
+const mapPlayer = (row: PlayerRow) => ({
+      id: row.id,
+      name: row.name,
+      nickname: row.nickname,
+      phone: row.phone,
+      paymentPlan: row.payment_plan,
+      skillLevel: row.skill_level,
+      active: row.active,
+      shortName: row.short_name || "",
+      isGoalkeeper: Boolean(row.is_goalkeeper),
+      positionProfile: row.position_profile ?? undefined,
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+    });
+
 export async function getSifupData(client?: ReturnType<typeof getSql> | TransactionSql): Promise<SifupData> {
   if (!hasDatabaseUrl()) return seedData;
 
@@ -204,20 +219,7 @@ export async function getSifupData(client?: ReturnType<typeof getSql> | Transact
       createdAt: iso(row.created_at),
       updatedAt: iso(row.updated_at),
     })),
-    players: players.map((row) => ({
-      id: row.id,
-      name: row.name,
-      nickname: row.nickname,
-      phone: row.phone,
-      paymentPlan: row.payment_plan,
-      skillLevel: row.skill_level,
-      active: row.active,
-      shortName: row.short_name || "",
-      isGoalkeeper: Boolean(row.is_goalkeeper),
-      positionProfile: row.position_profile ?? undefined,
-      createdAt: iso(row.created_at),
-      updatedAt: iso(row.updated_at),
-    })),
+    players: players.map(mapPlayer),
     matchPlayers: matchPlayers.map((row) => ({
       id: row.id,
       matchId: row.match_id,
@@ -539,6 +541,20 @@ export async function reorderConfirmedMatchPlayers(matchId: string, orderedIds: 
   });
 }
 
+// Resolve the roster from the match date, never from client-supplied financial flags.
+async function rosterPriorityFor(tx: TransactionSql, matchId: string) {
+  const members = await tx<{ player_id: string }[]>`
+    select mp.player_id from monthly_payments mp join matches m on mp.month_key = to_char(m.match_date, 'YYYY-MM') where m.id = ${matchId}
+  `;
+  const ids = new Set(members.map(member => member.player_id));
+  const players = (await tx<PlayerRow[]>`select * from players order by name asc`).map(mapPlayer);
+  return (row: Pick<MatchPlayer, "playerId" | "name" | "note">) => {
+    const player = playerForMatchRow(row, players);
+    if (!player) return row.note?.toLowerCase().includes("mensualidad") ?? false;
+    return ids.size ? ids.has(player.id) : player.paymentPlan === "monthly";
+  };
+}
+
 export async function closeMatchRoster(matchId: string, expectedSnapshot: string, choice: RosterCloseChoice): Promise<RosterCloseResult> {
   return requireDatabase().begin(async (tx) => {
     const matches = await tx<Pick<MatchRow, "id" | "status" | "match_format" | "squad_target">[]>`
@@ -546,10 +562,12 @@ export async function closeMatchRoster(matchId: string, expectedSnapshot: string
     `;
     const match = matches[0];
     if (!match) return { status: "reload", message: "El partido ya no existe. Recarga la página." };
-    const rows = await tx<Pick<MatchPlayerRow, "id" | "name" | "attendance_status" | "whatsapp_order">[]>`
-      select id, name, attendance_status, whatsapp_order from match_players where match_id = ${matchId} order by id for update
+    const rows = await tx<Pick<MatchPlayerRow, "id" | "name" | "attendance_status" | "whatsapp_order" | "player_id" | "note">[]>`
+      select id, name, attendance_status, whatsapp_order, player_id, note from match_players where match_id = ${matchId} order by id for update
     `;
+    const priority = await rosterPriorityFor(tx, matchId);
     const proposal = rosterCloseProposal({ id: match.id, status: match.status, matchFormat: match.match_format, squadTarget: match.squad_target }, rows.map((row) => ({
+      rosterPriority: priority({ playerId: row.player_id ?? undefined, name: row.name, note: row.note }),
       id: row.id, matchId, name: row.name, attendanceStatus: row.attendance_status, whatsappOrder: row.whatsapp_order ?? 0,
     })));
     const updatedAt = new Date().toISOString();
@@ -567,6 +585,15 @@ export async function saveMatchPlayers(matchId: string, players: MatchPlayer[], 
   const sql = requireDatabase();
   const now = new Date().toISOString();
   await sql.begin(async (tx) => {
+    if (players.some(row => ["waitlist", "galleta", "banca"].includes(row.attendanceStatus))) {
+      await tx`select id from matches where id = ${matchId} for update`;
+      const previous = await tx<Pick<MatchPlayerRow, "id" | "attendance_status">[]>`select id, attendance_status from match_players where match_id = ${matchId} for update`;
+      const priority = await rosterPriorityFor(tx, matchId);
+      if (skipsOfficial(previous.map(row => ({ id: row.id, attendanceStatus: row.attendance_status })),
+        players.map(row => ({ ...row, rosterPriority: priority(row) })))) {
+        throw new Error("Hay oficiales en espera. Confírmalos antes de incorporar galletas.");
+      }
+    }
     if (!canEditFinances) {
       await saveNonFinancialMatchPlayers(tx, matchId, players, now);
     } else {

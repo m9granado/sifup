@@ -80,6 +80,7 @@ export type MatchPlayer = {
   playerId?: string;
   name: string;
   phone: string;
+  rosterPriority?: boolean;
   attendanceStatus: AttendanceStatus;
   paymentStatus: PaymentStatus;
   amountDue: number;

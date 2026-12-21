@@ -1,5 +1,6 @@
 "use client";
 
+import { ClassicBoard } from "./ClassicBoard";
 import { PrivateBalancePanel } from "./PrivateBalancePanel";
 import type { TeamRule } from "@/lib/private-balance";
 import { usePermission } from "./AuthMode";
@@ -237,7 +238,8 @@ export function TeamsPage({ id, initialData, initialRules }: { id: string; initi
   const squadTarget = squadTargetFor(currentMatch);
   const openSlots = Math.max(squadTarget - confirmedRows.length, 0);
   const galletaRows = sortByWhatsappOrder(rows.filter((row) => (row.attendanceStatus === "galleta" || row.attendanceStatus === "waitlist") && !row.note.toLowerCase().includes("banca")));
-  const playableGalletas = galletaRows.slice(0, openSlots);
+  const classicBoard = squadTarget === 14;
+  const playableGalletas = classicBoard ? [] : galletaRows.slice(0, openSlots);
   const playableRowIds = new Set(playableGalletas.map((row) => row.id));
   const teamRows = [...confirmedRows, ...playableGalletas];
   const teamA = teamRows.filter((row) => row.team === "A");
@@ -287,13 +289,13 @@ export function TeamsPage({ id, initialData, initialRules }: { id: string; initi
         title={`Equipos - ${currentMatch.weekLabel || currentMatch.date}`}
         description={`${currentMatch.date} - ${currentMatch.location}`}
         action={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Link href={`/matches/${currentMatch.id}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-(--border) bg-white/[0.06] px-3 text-sm font-semibold text-white transition hover:bg-white/[0.12]">
               Volver al partido
             </Link>
-            <Button onClick={save} disabled={isPending || !canAssign || !!conflict}>
+            <Button onClick={save} disabled={isPending || !canAssign || !!conflict || (classicBoard && (teamA.length !== 7 || teamB.length !== 7 || unassigned.length > 0))}>
               <Save size={16} />
-              Guardar y cerrar lista
+              {classicBoard ? "Guardar equipos" : "Guardar y cerrar lista"}
             </Button>
           </div>
         }
@@ -309,83 +311,90 @@ export function TeamsPage({ id, initialData, initialRules }: { id: string; initi
       {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
 
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--border) bg-white/[0.04] px-3 py-2">
-          <p className="text-xs font-bold text-(--muted)">
-            Rojo {starsText(handicapA)} ★ · Amarillo {starsText(handicapB)} ★ · Diferencia {starsText(Math.abs(handicapA - handicapB))} ★<br />
-            {pointsDifference === 0 ? "Igual puntaje de ranking" : `Diferencia: ${pointsDifference} pts`} · {teamRows.length}/{squadTarget} para jugar
-          </p>
-          {orderControl}
-          <Button variant="secondary" onClick={resetBalancedTeams} disabled={isPending || !canAssign} className="h-8 px-2.5 text-xs">
-            <Sparkles size={14} />
-            Equilibrar por posición
-          </Button>
-        </div>
-
+        {classicBoard && <ClassicBoard key={id} rows={rows} players={data.players} lineup={lineup} standings={standings}
+          rules={rules ?? []} editable={canAssign && !isPending} update={setRows} />}
         {privatePanel}
         {playerEditor}
+        <details open={!classicBoard}>
+          <summary className="cursor-pointer py-3 text-sm font-semibold">Comparar hándicap y ajustar el reparto</summary>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--border) bg-white/[0.04] px-3 py-2">
+              <p className="text-xs font-bold text-(--muted)">
+                Rojo {starsText(handicapA)} ★ · Amarillo {starsText(handicapB)} ★ · Diferencia {starsText(Math.abs(handicapA - handicapB))} ★<br />
+                {pointsDifference === 0 ? "Igual puntaje de ranking" : `Diferencia: ${pointsDifference} pts`} · {teamRows.length}/{squadTarget} para jugar
+              </p>
+              {orderControl}
+              <Button variant="secondary" onClick={resetBalancedTeams} disabled={isPending || !canAssign} className="h-8 px-2.5 text-xs">
+                <Sparkles size={14} />
+                Equilibrar por posición
+              </Button>
+            </div>
 
-        <HandicapComparison showDuels={rules !== null} onEditPlayer={openPlayer} players={lineup} standings={standings}
-          unassigned={sortedUnassigned} canAssign={canAssign && !isPending} teams={[
-          { name: "Rojo", color: "red", rows: teamA, assign: rowId => handleTeamChange(rowId, "A") },
-          { name: "Amarillo", color: "gold", rows: teamB, assign: rowId => handleTeamChange(rowId, "B") },
-        ]} />
-        {!rules?.length && <details className="rounded-md border border-(--border) p-3">
-          <summary className="cursor-pointer text-sm font-semibold text-white">Revisar orden y reparto sugerido</summary>
-          <div className="mt-3"><NewMatchTeamSuggestion rows={rows} players={data.players} standings={standings} /></div>
-        </details>}
 
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-          <Card className="space-y-2 border-t-2 border-t-(--red)/70 bg-(--red)/5 p-3">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-white"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-(--red)" />Equipo Rojo</h2>
-              <div className="flex items-baseline gap-2"><span className="text-xs font-black text-(--muted)">{teamA.length} jug.</span><span className="text-lg font-black leading-none text-(--red)">{pointsA} pts</span></div>
-            </div>
-            <div className="space-y-1.5">
-              {sortedTeamA.map((row) => (
-                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={lineup} standings={standings} disabled={!canAssign} />
-              ))}
-              {teamA.length === 0 ? <p className="text-sm text-(--muted) italic">Sin jugadores asignados</p> : null}
-            </div>
-          </Card>
+            <HandicapComparison showDuels={rules !== null} onEditPlayer={openPlayer} players={lineup} standings={standings}
+              unassigned={sortedUnassigned} canAssign={canAssign && !isPending} teams={[
+              { name: "Rojo", color: "red", rows: teamA, assign: rowId => handleTeamChange(rowId, "A") },
+              { name: "Amarillo", color: "gold", rows: teamB, assign: rowId => handleTeamChange(rowId, "B") },
+            ]} />
+            {!rules?.length && <details className="rounded-md border border-(--border) p-3">
+              <summary className="cursor-pointer text-sm font-semibold text-white">Revisar orden y reparto sugerido</summary>
+              <div className="mt-3"><NewMatchTeamSuggestion rows={rows} players={data.players} standings={standings} /></div>
+            </details>}
 
-          <Card className="space-y-2 border-t-2 border-t-(--gold)/70 bg-(--gold)/5 p-3">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-white"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-(--gold)" />Equipo Amarillo</h2>
-              <div className="flex items-baseline gap-2"><span className="text-xs font-black text-(--muted)">{teamB.length} jug.</span><span className="text-lg font-black leading-none text-(--gold)">{pointsB} pts</span></div>
-            </div>
-            <div className="space-y-1.5">
-              {sortedTeamB.map((row) => (
-                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={lineup} standings={standings} disabled={!canAssign} />
-              ))}
-              {teamB.length === 0 ? <p className="text-sm text-(--muted) italic">Sin jugadores asignados</p> : null}
-            </div>
-          </Card>
+            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+              <Card className="space-y-2 border-t-2 border-t-(--red)/70 bg-(--red)/5 p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-white"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-(--red)" />Equipo Rojo</h2>
+                  <div className="flex items-baseline gap-2"><span className="text-xs font-black text-(--muted)">{teamA.length} jug.</span><span className="text-lg font-black leading-none text-(--red)">{pointsA} pts</span></div>
+                </div>
+                <div className="space-y-1.5">
+                  {sortedTeamA.map((row) => (
+                    <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={lineup} standings={standings} disabled={!canAssign} />
+                  ))}
+                  {teamA.length === 0 ? <p className="text-sm text-(--muted) italic">Sin jugadores asignados</p> : null}
+                </div>
+              </Card>
 
-          <Card className="space-y-2 border-t-2 border-t-white/25 p-3 md:col-span-2 lg:col-span-1">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-white"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-white/50" />Sin equipo</h2>
-              <span className="text-xs font-black text-(--muted)">{unassigned.length} pendientes</span>
+              <Card className="space-y-2 border-t-2 border-t-(--gold)/70 bg-(--gold)/5 p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-white"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-(--gold)" />Equipo Amarillo</h2>
+                  <div className="flex items-baseline gap-2"><span className="text-xs font-black text-(--muted)">{teamB.length} jug.</span><span className="text-lg font-black leading-none text-(--gold)">{pointsB} pts</span></div>
+                </div>
+                <div className="space-y-1.5">
+                  {sortedTeamB.map((row) => (
+                    <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={lineup} standings={standings} disabled={!canAssign} />
+                  ))}
+                  {teamB.length === 0 ? <p className="text-sm text-(--muted) italic">Sin jugadores asignados</p> : null}
+                </div>
+              </Card>
+
+              <Card className="space-y-2 border-t-2 border-t-white/25 p-3 md:col-span-2 lg:col-span-1">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-white"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-white/50" />Sin equipo</h2>
+                  <span className="text-xs font-black text-(--muted)">{unassigned.length} pendientes</span>
+                </div>
+                <div className="space-y-1.5">
+                  {sortedUnassigned.map((row) => (
+                    <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={lineup} standings={standings} disabled={!canAssign} />
+                  ))}
+                  {unassigned.length === 0 ? <p className="rounded-md border border-(--green)/25 bg-(--green)/10 px-3 py-2 text-sm font-semibold text-(--green)">Todos los jugadores están asignados.</p> : null}
+                </div>
+              </Card>
             </div>
-            <div className="space-y-1.5">
-              {sortedUnassigned.map((row) => (
-                <TeamSelectorRow key={row.id} row={row} onChange={(team) => handleTeamChange(row.id, team)} players={lineup} standings={standings} disabled={!canAssign} />
-              ))}
-              {unassigned.length === 0 ? <p className="rounded-md border border-(--green)/25 bg-(--green)/10 px-3 py-2 text-sm font-semibold text-(--green)">Todos los jugadores están asignados.</p> : null}
-            </div>
-          </Card>
-        </div>
-        {galletaRows.length > playableGalletas.length ? (
-          <Card className="border-(--gold)/30 bg-(--gold)/5 space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-sm font-bold text-(--gold)">Galletas de respaldo</h2>
-              <span className="text-xs font-black text-(--muted)">{galletaRows.length - playableGalletas.length} disponibles</span>
-            </div>
-            <p className="text-xs text-(--muted)">El plantel ya tiene el cupo completo; quedan fuera de los equipos hasta que alguien se caiga o cambies el cupo.</p>
-            <div className="flex flex-wrap gap-2">
-              {galletaRows.slice(playableGalletas.length).sort(compareRows).map((row) => <span key={row.id} className="rounded-md border border-(--gold)/30 bg-(--gold)/10 px-2.5 py-1.5 text-sm font-bold text-white">🍪 {row.name}</span>)}
-            </div>
-          </Card>
-        ) : null}
+            {!classicBoard && galletaRows.length > playableGalletas.length ? (
+              <Card className="border-(--gold)/30 bg-(--gold)/5 space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-sm font-bold text-(--gold)">Galletas de respaldo</h2>
+                  <span className="text-xs font-black text-(--muted)">{galletaRows.length - playableGalletas.length} disponibles</span>
+                </div>
+                <p className="text-xs text-(--muted)">El plantel ya tiene el cupo completo; quedan fuera de los equipos hasta que alguien se caiga o cambies el cupo.</p>
+                <div className="flex flex-wrap gap-2">
+                  {galletaRows.slice(playableGalletas.length).sort(compareRows).map((row) => <span key={row.id} className="rounded-md border border-(--gold)/30 bg-(--gold)/10 px-2.5 py-1.5 text-sm font-bold text-white">🍪 {row.name}</span>)}
+                </div>
+              </Card>
+            ) : null}
+          </div>
+        </details>
       </div>
     </>
   );

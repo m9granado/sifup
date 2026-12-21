@@ -6,7 +6,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Children, isValidElement, type ReactElement } from "react";
-import { planRosterChange, planRosterClose, rosterCloseProposal, rosterWaitlistRows, sortByWhatsappOrder, type RosterCloseChoice, type RosterCloseProposal } from "./store";
+import { callUp, balancedSides, layers } from "./match-board";
+import { skipsOfficial, planRosterChange, planRosterClose, rosterCloseProposal, rosterWaitlistRows, sortByWhatsappOrder, type RosterCloseChoice, type RosterCloseProposal } from "./store";
 import type { Match, MatchPlayer, MonthlyPayment, SifupData } from "./types";
 
 const matches = [
@@ -284,10 +285,11 @@ function closeRepositoryFixture(failMatchWrite = false) {
       assert.equal(values[0], state.match.id);
       return [{ id: state.match.id, status: state.match.status, match_format: state.match.matchFormat, squad_target: state.match.squadTarget }];
     }
-    if (statement === "select id, name, attendance_status, whatsapp_order from match_players where match_id = ? order by id for update") {
+    if (statement === "select id, name, attendance_status, whatsapp_order, player_id, note from match_players where match_id = ? order by id for update") {
       assert.equal(values[0], state.match.id);
       return state.rows.map((item) => ({ id: item.id, name: item.name, attendance_status: item.attendanceStatus, whatsapp_order: item.whatsappOrder }));
     }
+    if (statement.startsWith("select mp.player_id from monthly_payments") || statement === "select * from players order by name asc") return [];
     if (statement === "update match_players set attendance_status = ?, updated_at = ? where match_id = ? and id = ?") {
       assert.equal(values[2], state.match.id);
       state.rows = state.rows.map((item) => item.id === values[3] ? { ...item, attendanceStatus: values[0] as MatchPlayer["attendanceStatus"], updatedAt: values[1] as string } : item);
@@ -307,7 +309,7 @@ function closeRepositoryFixture(failMatchWrite = false) {
   } };
   const repository = loadCloseModule("./repository.ts", {
     "./db": { hasDatabaseUrl: () => true, getSql: () => sql },
-    "./store": { planRosterClose, rosterCloseProposal },
+    "./store": fixtureRequire("./store.ts"),
   }) as Pick<typeof import("./repository"), "closeMatchRoster">;
   return { repository, queries, state: () => state };
 }
@@ -339,7 +341,8 @@ test("transacción: propuesta obsoleta no escribe; fallo al cerrar revierte prom
   const staleBefore = structuredClone(stale.state());
   const result = await stale.repository.closeMatchRoster(staleBefore.match.id, "snapshot anterior", "include");
   assert.equal(result.status, "changed");
-  assert.equal(stale.queries.length, 2);
+  assert.equal(stale.queries.length, 4);
+  assert.ok(stale.queries.every(query => query.startsWith("select ")));
   assert.deepEqual(stale.state(), staleBefore);
   const failing = closeRepositoryFixture(true);
   const before = structuredClone(failing.state());
@@ -622,3 +625,30 @@ for (const status of ["changed", "reload"] as const) {
     assert.equal(attempts, 2);
   });
 }
+
+test("convocatoria: prioridad, cupos y texto sin datos privados", () => {
+  const { match, rows } = closeFixture(14);
+  const last = rows[rows.length - 1];
+  last.rosterPriority = true;
+  const list = callUp({ ...match, date: "2026-07-01", location: "Club", time: "21:00" }, rows);
+  assert.equal(list.free, 2);
+  assert.equal(list.waiting[0].id, last.id);
+  assert.equal(rosterCloseProposal(match, rows).selected[0].id, last.id);
+  assert.match(list.message, /13. Cupo libre\n14. Cupo libre\n\n\*Lista de espera \(3\)\*\n1. Espera 2/);
+  assert.doesNotMatch(list.message, /fixture|conservar|promised/);
+  assert.ok(skipsOfficial(rows, rows.map(item => item.id === "waiting-0" ? { ...item, attendanceStatus: "confirmed" } : item)));
+  assert.ok(!skipsOfficial(rows, rows.map(item => item.id === last.id ? { ...item, attendanceStatus: "confirmed" } : item)));
+});
+
+test("7x7: equipos completos, cuatro líneas, separaciones y puntos", () => {
+  const entries = Array.from({ length: 14 }, (_, i) => ({ row: row({ id: String(i), team: "none" }), playerId: String(i), points: Math.floor(i / 2), role: layers[Math.floor((i + 2) / 4)], usual: "" }));
+  const sides = balancedSides(entries, [{ kind: "apart", a: "0", b: "2", value: 1 }]);
+  assert.ok(sides);
+  assert.notEqual(sides[0], sides[2]);
+  for (const side of ["A", "B"]) {
+    const team: typeof entries = entries.filter((_, i) => sides[i] === side);
+    assert.deepEqual(layers.map(role => team.filter(entry => entry.role === role).length), [1, 2, 2, 2]);
+    assert.equal(team.reduce((sum, entry) => sum + entry.points, 0), 21);
+  }
+  assert.equal(balancedSides(entries.slice(1), []), null);
+});

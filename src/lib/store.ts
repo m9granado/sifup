@@ -155,12 +155,23 @@ export function whatsappOrderFor(row: Pick<MatchPlayer, "id" | "whatsappOrder">)
   return row.whatsappOrder || orderFromId || Number.MAX_SAFE_INTEGER;
 }
 
-type RosterCloseRow = Pick<MatchPlayer, "id" | "matchId" | "name" | "whatsappOrder" | "attendanceStatus">;
+type RosterCloseRow = Pick<MatchPlayer, "id" | "matchId" | "name" | "whatsappOrder" | "attendanceStatus"> & { rosterPriority?: boolean };
 export type RosterCloseChoice = "include" | "exclude";
 
 export function rosterWaitlistRows<Row extends RosterCloseRow>(rows: Row[]) {
   return sortByWhatsappOrder(rows.filter((row) => ["waitlist", "galleta", "banca"].includes(row.attendanceStatus))
-    .sort((left, right) => left.id.localeCompare(right.id)));
+    .sort((left, right) => left.id.localeCompare(right.id)))
+    .sort((a, b) => Number(!!b.rosterPriority) - Number(!!a.rosterPriority));
+}
+
+export function prioritizedRows(rows: MatchPlayer[], players: Player[], month: string, payments: MonthlyPayment[]) {
+  return rows.map(row => ({ ...row, rosterPriority: row.rosterPriority ?? isMonthlyMatchRow(row, players, month, payments) }));
+}
+
+export function skipsOfficial(previous: Pick<MatchPlayer, "id" | "attendanceStatus">[], next: RosterCloseRow[]) {
+  const confirmed = new Set(previous.filter(row => row.attendanceStatus === "confirmed").map(row => row.id));
+  return rosterWaitlistRows(next).some(row => row.rosterPriority) &&
+    next.some(row => row.attendanceStatus === "confirmed" && !confirmed.has(row.id) && !row.rosterPriority);
 }
 
 export function rosterCloseProposal(match: Pick<Match, "id" | "status" | "matchFormat" | "squadTarget">, rows: RosterCloseRow[]) {

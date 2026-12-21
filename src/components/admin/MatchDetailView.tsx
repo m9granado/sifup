@@ -1,5 +1,6 @@
 "use client";
 
+import { CallUp } from "./CallUp";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -12,7 +13,7 @@ import { waitlistCapacityLabel } from "@/lib/match-detail-ux";
 import { monthKey, weekLabel } from "@/lib/sifup-date";
 import { LOSS_POINTS, MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_DEFAULT_COLORS, PER_MATCH_AMOUNT, ROYAL_GAME_TIME_LIMIT_MIN, ROYAL_GOAL_DIFF_TO_WIN, TEAM_NAME, WIN_POINTS, squadTargetFor } from "@/lib/sifup-constants";
 import { playersForLineup, rolesFor, roleLabel, comparePositions, handicapFor, lineupRole, applyBalancedRoyalTeams, buildStandingsMap, rankingMatches, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
-import { adjacentMatches, findPlayerByAlias, formatCurrency, isMonthlyMatchRow, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, newId, newPlayerId, playerForMatchRow, replaceMatchPlayers, rosterCloseProposal, rosterWaitlistRows, sortByWhatsappOrder, sortRowsMonthlyFirst, summarizeMatch, upsertMatch, upsertPlayer, upsertResult, whatsappOrderFor, type RosterCloseChoice, type RosterCloseProposal, type RosterCloseResult } from "@/lib/store";
+import { adjacentMatches, findPlayerByAlias, formatCurrency, isMonthlyMatchRow, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, newId, newPlayerId, playerForMatchRow, replaceMatchPlayers, prioritizedRows, skipsOfficial, rosterCloseProposal, rosterWaitlistRows, sortByWhatsappOrder, sortRowsMonthlyFirst, summarizeMatch, upsertMatch, upsertPlayer, upsertResult, whatsappOrderFor, type RosterCloseChoice, type RosterCloseProposal, type RosterCloseResult } from "@/lib/store";
 import { downloadTeamsChallengeImage, type FormResult } from "@/lib/teams-image";
 import { matchSummaryMessage, royalTeamsMessage, teamsMessage } from "@/lib/whatsapp";
 import { positions } from "@/lib/types";
@@ -375,8 +376,8 @@ function UnifiedMatchRoster({
   }, [rows, players, match.monthKey, monthlyPayments]);
 
   const waitlistRows = useMemo(() => {
-    return rosterWaitlistRows(rows);
-  }, [rows]);
+    return rosterWaitlistRows(prioritizedRows(rows, players, match.monthKey, monthlyPayments));
+  }, [rows, players, match.monthKey, monthlyPayments]);
 
   const unansweredItems = useMemo(() => {
     return players
@@ -1923,14 +1924,24 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
   const matchTeams = data.matchTeams.filter((team) => team.matchId === currentMatch.id).sort((a, b) => a.seq - b.seq);
   const matchGames = data.matchGames.filter((game) => game.matchId === currentMatch.id);
 
-  function persistRows(nextRows: MatchPlayer[]) {
+  const withPriority = (items: MatchPlayer[]) => prioritizedRows(items, data.players, currentMatch.monthKey, data.monthlyPayments);
+  const activeRoster = ["open", "confirmed", "roster_locked"].includes(currentMatch.status);
+  const editable = isAdmin && activeRoster && currentMatch.status !== "roster_locked" && !closeNeedsReload;
+
+  function persistRows(nextRows: MatchPlayer[], base = data) {
+    if (skipsOfficial(rows, withPriority(nextRows))) {
+      setError("Hay oficiales en espera. Confírmalos antes de incorporar galletas.");
+      return;
+    }
     setRows(nextRows);
-    commit(replaceMatchPlayers(data, currentMatch.id, nextRows));
+    commit(replaceMatchPlayers(base, currentMatch.id, nextRows));
     startTransition(async () => {
       try {
         await saveMatchDetailAction(currentMatch.id, nextRows);
         setError("");
       } catch (err) {
+        setRows(rows);
+        commit(base);
         setError(err instanceof Error ? err.message : "No se pudo actualizar el partido.");
       }
     });
@@ -1951,7 +1962,8 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
     return {
       ...row,
       attendanceStatus: status,
-      team: isOut ? "none" : row.team,
+      team: status === "confirmed" ? row.team : "none",
+      teamId: status === "confirmed" ? row.teamId : undefined,
       paymentStatus: isOut || monthly ? "paid" : row.paymentStatus,
       amountDue: isOut || monthly ? 0 : (row.amountDue || PER_MATCH_AMOUNT),
       whatsappOrder: isOut || status === "maybe" ? 0 : (row.whatsappOrder || nextOrder),
@@ -1977,7 +1989,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
       playerId: player.id,
       name: player.name,
       phone: player.phone,
-      attendanceStatus: "confirmed",
+      attendanceStatus: !monthly && rosterWaitlistRows(withPriority(rows)).some(row => row.rosterPriority) ? "waitlist" : "confirmed",
       paymentStatus: monthly ? "paid" : "unpaid",
       amountDue: monthly ? 0 : PER_MATCH_AMOUNT,
       amountPaid: 0,
@@ -2011,8 +2023,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
     const player: Player = { id: newPlayerId(name.trim(), data.players.map((item) => item.id)), name: name.trim(), nickname: name.trim().split(" ")[0], phone: phone.trim(), paymentPlan: "perMatch", skillLevel: 3, active: true, shortName: name.trim().slice(0, 3).toUpperCase(), isGoalkeeper: name.toLowerCase().includes("arquero"), createdAt: now, updatedAt: now };
     savePlayerAction(player)
       .then(() => {
-        commit(upsertPlayer(data, player));
-        setRows((current) => [...current, buildMatchPlayerRow(player)]);
+        persistRows([...rows, buildMatchPlayerRow(player)], upsertPlayer(data, player));
         setShowAddPlayer(false);
         setError("");
       })
@@ -2117,7 +2128,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
     if (closeNeedsReloadRef.current || closingRosterRef.current || isPending) return;
     const confirmed = sortRowsMonthlyFirst(rows.filter((r) => r.attendanceStatus === "confirmed"), data.players, currentMatch.monthKey, data.monthlyPayments);
     if (currentMatch.status !== "roster_locked" && confirmed.length <= squadTarget) {
-      const proposal = rosterCloseProposal(currentMatch, rows);
+      const proposal = rosterCloseProposal(currentMatch, withPriority(rows));
       setCloseSummary("");
       setError("");
       if (proposal.selected.length > 0) setCloseProposal(proposal);
@@ -2151,7 +2162,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
           commit(replaceMatchPlayers(data, currentMatch.id, nextRows));
         }
         if (currentMatch.status !== "roster_locked") {
-          await persistRosterClose(rosterCloseProposal(currentMatch, nextRows), "exclude");
+          await persistRosterClose(rosterCloseProposal(currentMatch, withPriority(nextRows)), "exclude");
           return;
         }
         await updateMatchAction({ matchId: currentMatch.id, status: "roster_locked" });
@@ -2460,13 +2471,11 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
         </div>
       ) : null}
 
-      {data.clubFinance.id ? <MatchPaymentsSection rows={rows} match={currentMatch} /> : null}
-
       <Card className="mt-4 space-y-3">
         <div ref={closeReturnFocusRef} tabIndex={-1} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-xs font-black uppercase tracking-wide text-(--muted)">Plantel</p>
-            <h2 className="mt-1 text-xl font-black text-white">{isAdmin ? "Jugadores y asistencia" : "Plantel y asistencia"}</h2>
+            <h2 className="mt-1 text-xl font-black text-white">{activeRoster ? "Convocatoria" : "Plantel y asistencia"}</h2>
             {isAdmin && currentMatch.status === "roster_locked" ? (
               <p className="mt-1 text-xs text-(--muted)">Lista cerrada, edicion de asistencia bloqueada. Usa &quot;Reabrir lista&quot; para volver a modificarla.</p>
             ) : null}
@@ -2507,25 +2516,33 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
             <Button variant="secondary" onClick={() => window.location.reload()}>Recargar partido</Button>
           </div>
         ) : null}
-        <UnifiedMatchRoster
-          rows={rows}
-          players={data.players}
-          allMatchPlayers={data.matchPlayers}
-          standings={standings}
-          match={currentMatch}
-          monthlyPayments={data.monthlyPayments}
-          canViewFinances={Boolean(data.clubFinance.id)}
-          isAdmin={isAdmin}
-          {...(isAdmin ? {
-            onOpenDetails: openDetails,
-            onRemove: removeRow,
-            onAddPlayer: () => setShowAddPlayer(true),
-            onAssociate: canPlayers ? setAssociatingRowId : undefined,
-            onQuickSetAttendanceStatus: quickSetAttendanceStatus,
-            onSetAttendanceStatus: setAttendanceStatus,
-          } : {})}
-        />
+        {activeRoster && <CallUp match={currentMatch} rows={withPriority(rows)} pending={isPending}
+          showTypes={Boolean(data.clubFinance.id)} change={editable ? setAttendanceStatus : undefined}
+          add={editable ? () => setShowAddPlayer(true) : undefined} />}
+        <details open={!activeRoster}>
+          <summary className="cursor-pointer py-3 text-sm font-semibold text-(--muted)">Buscar jugadores y ver asistencia detallada</summary>
+          <UnifiedMatchRoster
+            rows={rows}
+            players={data.players}
+            allMatchPlayers={data.matchPlayers}
+            standings={standings}
+            match={currentMatch}
+            monthlyPayments={data.monthlyPayments}
+            canViewFinances={Boolean(data.clubFinance.id)}
+            isAdmin={isAdmin}
+            {...(isAdmin ? {
+              onOpenDetails: openDetails,
+              onRemove: removeRow,
+              onAddPlayer: () => setShowAddPlayer(true),
+              onAssociate: canPlayers ? setAssociatingRowId : undefined,
+              onQuickSetAttendanceStatus: quickSetAttendanceStatus,
+              onSetAttendanceStatus: setAttendanceStatus,
+            } : {})}
+          />
+        </details>
       </Card>
+
+      {data.clubFinance.id ? <MatchPaymentsSection rows={rows} match={currentMatch} /> : null}
 
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         <CopyBlock title="Resumen de equipos" text={isRoyal ? royalTeamsMessage(currentMatch, matchTeams, rows, data.players) : teamsMessage(currentMatch, rows, data.players, data.monthlyPayments)} />
