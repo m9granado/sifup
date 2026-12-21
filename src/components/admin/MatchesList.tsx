@@ -45,17 +45,18 @@ function NextMatch({ match, data }: { match?: Match; data: SifupData }) {
   );
 }
 
-function MatchRows({ title, matches, data }: { title: string; matches: Match[]; data: SifupData }) {
+function MatchRows({ title, matches, data, history = false }: { title: string; matches: Match[]; data: SifupData; history?: boolean }) {
   if (!matches.length) return null;
   return (
     <section className="rounded-2xl border border-(--border) bg-(--panel) px-4 pt-5 pb-1 sm:px-6">
       <h2 className="mb-2 text-lg font-bold text-white">{title}</h2>
       <ul className="divide-y divide-white/10">
         {matches.map(match => {
-          const played = match.status === "played";
+          const showResult = history && match.status !== "suspended";
           const royal = match.matchFormat === "rey_de_la_cancha";
-          const champion = played && royal ? data.matchTeams.find(team => team.matchId === match.id && team.finalRank === 1) : undefined;
-          const winner = played && !royal ? data.results.find(item => item.matchId === match.id)?.winner : undefined;
+          const champion = showResult && royal ? data.matchTeams.find(team => team.matchId === match.id && team.finalRank === 1) : undefined;
+          const winner = showResult && !royal ? data.results.find(item => item.matchId === match.id)?.winner : undefined;
+          const played = Boolean(champion || winner || match.status === "played");
           const color = champion?.color ?? (winner === "A" ? "red" : winner === "B" ? "gold" : undefined);
           const label = champion ? `Ganó ${champion.name}` : winner === "draw" ? "Empate" : winner ? `Ganó ${winner === "A" ? "Rojo" : "Amarillo"}` : matchStatusLabels[match.status];
           const tone = color === "gold" ? "text-(--gold)" : color === "red" ? "text-red-300" : match.status === "suspended" ? "text-orange-200" : "text-white";
@@ -66,7 +67,7 @@ function MatchRows({ title, matches, data }: { title: string; matches: Match[]; 
                 <div className="min-w-0 break-words">
                   <strong className={tone}>{label}</strong>
                   {!played && <p className="text-xs text-slate-300">{match.time} · {match.location || "Cancha por definir"}</p>}
-                  {["open", "suspended"].includes(match.status) && match.notes && <p className="mt-1 text-xs text-slate-300">{match.notes}</p>}
+                  {!played && ["open", "suspended"].includes(match.status) && match.notes && <p className="mt-1 text-xs text-slate-300">{match.notes}</p>}
                 </div>
                 <span className="flex items-center text-(--muted)"><span className="max-sm:sr-only">Ver partido</span><ChevronRight aria-hidden="true" size={16} /></span>
               </Link>
@@ -87,7 +88,7 @@ export function MatchesList({ data, today }: { data: SifupData; today: string })
     <div className="space-y-5">
       <NextMatch match={next} data={data} />
       <MatchRows title="Otras fechas" matches={remaining.filter(future).reverse()} data={data} />
-      <MatchRows title="Partidos anteriores" matches={history} data={data} />
+      <MatchRows history title="Partidos anteriores" matches={history} data={data} />
       {!history.length && <p className="text-sm text-(--muted)">Aún no hay partidos anteriores.</p>}
     </div>
   );
