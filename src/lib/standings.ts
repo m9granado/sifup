@@ -46,6 +46,7 @@ export function teamHandicap(rows: MatchPlayer[], players: Player[], standings: 
 
 export type PlayerStanding = PlayerRecord & {
   performance?: Performance;
+  career?: { since: string; wins: number; draws: number; losses: number };
   id: string;
   name: string;
   nickname: string;
@@ -251,6 +252,14 @@ export function buildStandingsMap(data: Pick<SifupData, "players" | "matchPlayer
       points = rank === 1 ? WIN_POINTS : LOSS_POINTS;
     }
     if (!points) continue;
+    const standing = standings.get(player.id);
+    if (standing) {
+      const career = standing.career ??= { since: match.date, wins: 0, draws: 0, losses: 0 };
+      if (match.date < career.since) career.since = match.date;
+      if (points === WIN_POINTS) career.wins++;
+      else if (points === DRAW_POINTS) career.draws++;
+      else career.losses++;
+    }
     const history = scores.get(player.id) ?? [];
     history.push(points === WIN_POINTS ? 5 : points === DRAW_POINTS ? 3 : 1);
     scores.set(player.id, history);

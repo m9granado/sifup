@@ -309,3 +309,53 @@ select {
     padding: 5px 3px;
   }
 }
+.directory {max-width:1000px;margin:auto}
+.directory h1 {margin:0;font-size:32px}
+.dirfilters {display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px;margin:22px 0 8px}
+.dirfilters input,.directory select,#newDemo input {min-width:0;width:100%;margin:0;background:#101f1b;border:1px solid var(--b);border-radius:10px;color:white;padding:12px;font-size:15px;font-weight:400}
+.dirinfo {color:var(--m);font-size:14px;margin-bottom:8px}
+.dirinfo select {width:auto;background:transparent;border:none;color:var(--m);cursor:pointer}
+.directory option {background:#10201b}
+#dirRows {padding:4px 20px}
+.dirline {display:grid;width:100%;grid-template-columns:2fr 1.4fr .8fr 1fr 1.2fr 12px;align-items:center;text-align:left;gap:8px;padding:12px 0;border:0;border-radius:0;background:none;font-weight:400}
+button.dirline {border-top:1px solid var(--b);min-height:70px}
+button.dirline:hover {background:#ffffff08}
+.dirhead,.dirrole,.dirdebt,.dirarrow {color:var(--m)}
+.dirhead {font-size:13px}
+.dirperson {display:flex;align-items:center;gap:12px;font-weight:650;overflow-wrap:anywhere}
+.dirperson small {font-size:12px;font-weight:400}
+.dirperson .num {flex-shrink:0;border-radius:50%;background:#213521;color:var(--l)}
+.dirline>:nth-child(n+3){text-align:center;font-variant-numeric:tabular-nums}
+.dirgrade {font-weight:650}
+.dirdebt {font-size:14px}
+.dirdebt.late {color:#ffbf97}
+.dirarrow {font-size:22px}
+.mobrole {display:none}
+#newDemo select {margin-top:12px}
+.pgrid.sportonly {grid-template-columns:1fr}
+.career {display:grid;grid-template-columns:2fr repeat(4,1fr) 1.3fr;gap:8px;align-items:center;border-bottom:1px solid var(--b);padding:20px 0;text-align:center}
+.career div:first-child {text-align:left}
+.career b {font-size:20px}
+.career button {padding:0}
+.career small {font-size:13px;font-weight:400}
+.career + .ptabs {margin-top:6px}
+@container(max-width:800px){
+  .dirline {grid-template-columns:1fr 85px 90px 12px;gap:4px}
+  .dirline>:nth-child(2),.dirline>:nth-child(3){display:none}
+  .mobrole {display:inline}
+  .career {grid-template-columns:repeat(4,1fr);row-gap:16px}
+  .career button {grid-column:3/5;grid-row:1;text-align:right}
+  .career div:first-child {grid-column:1/3}
+  .dirfilters {grid-template-columns:1fr 1fr}
+  .dirfilters input {grid-column:1/-1}
+}
+@container(max-width:560px){
+  .directory h1 {font-size:25px}
+  #dirRows {padding:0 10px}
+  .dirline {grid-template-columns:1fr 42px 67px 9px;font-size:14px}
+  .dirline .num {display:none}
+  .dirhead,.dirperson small,.dirdebt {font-size:12px}
+  .directory select {font-size:13px;padding:10px 6px}
+  .career small {font-size:11px}
+  .playerdemo .playername {flex-wrap:wrap;gap:4px;overflow-wrap:anywhere}
+}

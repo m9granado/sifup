@@ -45,15 +45,16 @@ function go(n) {
 }
 function render() {
   document.querySelectorAll("nav button").forEach((b, i) => {
-    b.classList.toggle("active", [0, 1, 4, 2, 3][i] === page);
+    b.classList.toggle("active", [0, 1, 4, 2, 3][i] === (page === 5 ? 4 : page));
     b.setAttribute(
       "aria-current",
-      [0, 1, 4, 2, 3][i] === page ? "page" : "false",
+      [0, 1, 4, 2, 3][i] === (page === 5 ? 4 : page) ? "page" : "false",
     );
   });
   view.innerHTML =
-    [home, match, pay, ranking, playerPage][page]() +
+    [home, match, pay, ranking, directoryPage, playerPage][page]() +
     `<footer>Maqueta local · Ninguna acción modifica SIFUP. ${btn("Reiniciar demo", "location.reload()", "flat")}</footer>`;
+  if (page === 4) updateList();
   if (page === 2) rows();
 }
 function home() {
@@ -245,7 +246,7 @@ function profile(i) {
     .reverse()
     .join(
       "",
-    )}${r.n === "Marcio" ? btn("Ver ficha", "modal.close();go(4)", "primary") : ""}${btn("Cerrar", "modal.close()", "flat")}`;
+    )}${btn("Ver ficha", `modal.close();openPlayer(${pool.indexOf(r.n)})`, "primary")}${btn("Cerrar", "modal.close()", "flat")}`;
   modal.showModal();
 }
 function showFixture(hash = location.hash) {

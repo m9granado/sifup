@@ -148,6 +148,8 @@ test("handicap uses all prior results and last five appearances without changing
   } as SifupData;
   const standing = buildStandingsMap(data, data.matches[8]).get("p");
   assert.deepEqual(standing?.performance, { games: 6, historical: 4, recent: 4.6 });
+  assert.deepEqual(standing?.career, { since: dates[0], wins: 4, draws: 1, losses: 1 });
+  assert.equal(buildStandingsMap(data, data.matches[0]).get("p")?.career, undefined);
   assert.equal(handicapFor(player, standing), 4.1);
   assert.equal(handicapFor(player, standing, "Delantero"), 2.3);
   assert.equal(handicapFor(player, standing, "Arquero"), 3.5);

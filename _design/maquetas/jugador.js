@@ -1,10 +1,8 @@
 // Maqueta local. El rendimiento se deriva de las mismas fechas que el ranking.
-const marcio = league.find((row) => row.n === "Marcio");
 let playerTab = 0;
 let hideAbsences = false;
 let adminView = true;
 let settled = true;
-let playerRole = "Mediocampista";
 let loginReady = false;
 const playerTabs = ["Partidos", "Pagos", "Cuenta"];
 
@@ -17,36 +15,39 @@ function switchTab(i) {
   });
 }
 function playerPage() {
+  const marcio = league.find(row => row.n === current.name) ?? { f: fixtures.map(() => "N"), pts: 0, pj: 0 };
+  const full = current.id === 5;
   const counts = (key) => marcio.f.filter((x) => x === key).length;
   const rank = league.indexOf(marcio) + 1;
   return `<div class="playerdemo">
-    <div class="row trail"><small>Jugadores　/　Ficha individual</small>
-      ${btn(adminView ? "Vista de jugador" : "Vista de administrador", "adminView=!adminView;playerTab=0;render()", "flat")}
+    <div class="row trail"><small><button class="flat" onclick="go(4)">‹ Jugadores</button> / Ficha</small>
+      ${btn(adminView ? "Vista de jugador" : "Vista de administrador", "adminView=!adminView;sortKey='name';playerTab=0;render()", "flat")}
     </div>
     <div class="row identity">
-      <div class="right"><span class="avatar">M</span><div><div class="playername"><h1>Marcio</h1><span class="tag">Oficial</span></div>
-      <div class="fieldrole">Posición: <b>${playerRole}</b></div></div></div>
+      <div class="right"><span class="avatar">${current.name[0]}</span><div><div class="playername"><h1>${current.name}</h1><span class="tag">${current.type}</span></div>
+      <div class="fieldrole">Posición: <b>${current.role}</b></div></div></div>
       ${adminView ? btn("Editar", "editDemo()") : ""}
     </div>
-    <div class="pgrid">
+    <div class="pgrid ${full ? "" : "sportonly"}">
       <article class="performance">
         <div class="row"><h2>Últimos 5 partidos</h2>${btn("Ranking ›", "go(3)", "flat lime")}</div>
         <div class="metrics">
-          <div><small>Ranking</small><strong class="gold">#${rank}</strong></div>
+          <div><small>Ranking</small><strong class="gold">${rank ? "#"+rank : "—"}</strong></div>
           <div><small>Puntos</small><strong>${marcio.pts}</strong></div>
           <div><small>Jugados</small><strong>${marcio.pj}</strong></div>
           <div><small>Racha</small><div class="dots">${marcio.f.map(dot).reverse().join("")}</div></div>
         </div>
         <small>${counts("G")} G · ${counts("E")} E · ${counts("P")} P　/　Más reciente a la izquierda</small>
       </article>
-      <article class="balance">
+      ${full ? `<article class="balance">
         <div class="row"><h2>Mensualidad</h2><span class="tag ${settled ? "" : "late"}">${settled ? "Al día" : "Pendiente"}</span></div>
         <div class="row amount"><small>Deuda vencida</small><strong class="big ${settled ? "" : "rojo"}">${settled ? "$0" : "$18.000"}</strong></div>
         <div class="row future"><small>Próxima cuota · Enero</small><span>$18.000</span></div>
-      </article>
+      </article>` : ""}
     </div>
+    ${careerStrip(current.id)}
     <div class="ptabs" aria-label="Secciones de la ficha">${playerTabs
-      .slice(0, adminView ? 3 : 2)
+      .slice(0, full ? (adminView ? 3 : 2) : 1)
       .map(
         (t, i) =>
           `<button class="${i === playerTab ? "chosen" : ""}" aria-pressed="${i === playerTab}" onclick="switchTab(${i})">${t}</button>`,
@@ -73,7 +74,7 @@ function filterHistory(checked) {
 }
 
 function historyRows() {
-  const id = pool.indexOf(marcio.n);
+  const id = current.id;
   const games = historyFixtures.map((m, i) => {
     const result = outcome(m, id);
     const missed = result === "N";
@@ -110,7 +111,7 @@ function accessDemo() {
   modal.showModal();
 }
 function editDemo() {
-  modal.innerHTML = `<h2 id=ask>Editar posición · Marcio</h2><p>Solo para esta maqueta.</p><select aria-label="Posición" id="positionDemo">${["Arquero", "Defensa", "Mediocampista", "Delantero"].map((r) => `<option ${playerRole === r ? "selected" : ""}>${r}</option>`).join("")}</select>${cta("Guardar", "playerRole=positionDemo.value;modal.close();render()")}${btn("Cancelar", "modal.close()", "flat")}`;
+  modal.innerHTML = `<h2 id=ask>Editar posición · ${current.name}</h2><p>Solo para esta maqueta.</p><select aria-label="Posición" id="positionDemo">${["Arquero", "Defensa", "Mediocampista", "Delantero"].map((r) => `<option ${current.role === r ? "selected" : ""}>${r}</option>`).join("")}</select>${cta("Guardar", "current.role=positionDemo.value;modal.close();render()")}${btn("Cancelar", "modal.close()", "flat")}`;
   modal.showModal();
 }
 // Acciones de esta pantalla invocadas por los controles del HTML.

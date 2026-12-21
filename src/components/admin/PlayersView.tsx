@@ -1,182 +1,163 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, MessageCircle, Pencil, Plus, Save, Shield } from "lucide-react";
 import { usePermission } from "./AuthMode";
-import { HandicapStars, AdminOnlyNotice, Button, Card, Input, Modal, PageTitle, PaymentBadge, PlayerEditorForm, PlayerMergeForm, changeRosterMembership, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
+import { Button, Card, Input, Modal, PageTitle, PlayerEditorForm, PlayerMergeForm, changeRosterMembership, useSifupData, whatsappHref, type InitialDataProps } from "./ui";
 import { removePlayerLoginAction, saveMonthlyPaymentAction, savePlayerAction, savePlayerLoginAction, setMatchPlayerPaymentStatusAction, type PlayerLoginInput } from "@/app/actions";
 import type { PlayerLogin } from "@/lib/auth";
 import { Dot, matchOutcome, outcomes } from "./MatchForm";
 import { TEAM_NAME, STANDINGS_WINDOW } from "@/lib/sifup-constants";
 import { todayInSantiago } from "@/lib/sifup-date";
-import { roleLabel, handicapFor, buildStandingsMap, computePlayerStats, rankingMatches } from "@/lib/standings";
-import { currentMonthKey, formatCurrency, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, newPlayerId, syncSavedPlayer, upsertMonthlyPayment, upsertPlayer } from "@/lib/store";
-import type { Match, MatchPlayer, MonthlyPayment, Player, SifupData } from "@/lib/types";
+import { roleLabel, playingRoles, rolesFor, buildStandingsMap, computePlayerStats, rankingMatches } from "@/lib/standings";
+import { currentMonthKey, formatCurrency, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, newPlayerId, playerForMatchRow, upsertMonthlyPayment, upsertPlayer } from "@/lib/store";
+import type { Match, MatchPlayer, MonthlyPayment, Player } from "@/lib/types";
 
 function pendingForMatchRow(row: MatchPlayer) {
   return Math.max(row.amountDue - row.amountPaid, 0);
 }
 
 
+const grade = new Intl.NumberFormat("es-CL", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const fieldClass = "min-h-11 min-w-0 rounded-lg border border-(--border) bg-(--panel-strong) px-2 text-sm text-white sm:px-3";
+
+function searchText(value: string) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+}
+
+function pendingBalance(months: PlayerMonthSummary[]) {
+  return months.reduce((sum, m) => sum + m.monthlyDebt + m.galletaDebt, 0);
+}
+
 export function PlayersPage({ initialData }: InitialDataProps) {
   const isAdmin = usePermission("players");
   const { data, commit } = useSifupData(initialData);
+  const finance = Boolean(data.clubFinance.id);
+  const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
-  const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
-
-  function addPlayer() {
-    if (!name.trim()) return;
-    const now = new Date().toISOString();
-    const player: Player = { id: newPlayerId(name.trim(), data.players.map((item) => item.id)), name: name.trim(), nickname: name.trim().split(" ")[0], phone: "", paymentPlan: "perMatch", skillLevel: 3, active: true, shortName: name.trim().slice(0, 3).toUpperCase(), isGoalkeeper: name.toLowerCase().includes("arquero"), createdAt: now, updatedAt: now };
-    savePlayerAction(player)
-      .then(() => {
-        commit(upsertPlayer(data, player));
-        setName("");
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : "No se pudo guardar el jugador."));
-  }
-
-  function savePlayer(patch: Partial<Player>) {
-    if (!editingPlayer) return;
-    const updated = { ...editingPlayer, ...patch, updatedAt: new Date().toISOString() };
-    savePlayerAction(updated)
-      .then(() => {
-        commit(syncSavedPlayer(data, updated));
-        setEditingPlayer(null);
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : "No se pudo guardar el jugador."));
-  }
-
-  const visiblePlayers = isAdmin ? data.players : data.players.filter((player) => player.active);
+  const [query, setQuery] = useState("");
+  const [role, setRole] = useState("");
+  const [plan, setPlan] = useState("");
+  const [sort, setSort] = useState("name");
   const month = currentMonthKey();
+  const today = todayInSantiago();
+  const players = useMemo(() => {
+    const standings = buildStandingsMap(data);
+    const matchesByPlayer = new Map<string, Map<string, MatchPlayer>>();
+    if (finance) {
+      for (const row of data.matchPlayers) {
+        const player = playerForMatchRow(row, data.players);
+        if (!player) continue;
+        const matches = matchesByPlayer.get(player.id) ?? new Map<string, MatchPlayer>();
+        if (!matches.has(row.matchId)) matches.set(row.matchId, row);
+        matchesByPlayer.set(player.id, matches);
+      }
+    }
+    return data.players.filter(player => isAdmin || player.active).map(player => {
+      const performance = standings.get(player.id)?.performance;
+      const matches = matchesByPlayer.get(player.id);
+      const history = finance ? data.matches.map(match => ({ match, row: matches?.get(match.id) })) : [];
+      const monthly = finance && isPlayerMonthlyForMonth(player.id, month, data.players, data.monthlyPayments);
+      const debt = finance ? pendingBalance(buildPlayerMonthSummaries(player, history, data.players, data.monthlyPayments, today)) : 0;
+      return { player, debt, plan: monthly ? "Oficial" : "Galleta", played: performance?.games ?? 0,
+        score: performance?.historical ?? 0, search: searchText(`${player.name} ${player.nickname || ""} ${player.shortName || ""}`) };
+    });
+  }, [data, finance, isAdmin, month, today]);
+  const search = searchText(query);
+  const rows = players.filter(row => row.search.includes(search) && (!finance || !plan || plan === row.plan)
+    && (!role || (role === "Sin definir" ? !rolesFor(row.player).length : rolesFor(row.player).some(r => r === role))))
+    .sort((a, b) => {
+      const diff = sort === "played" ? b.played - a.played : sort === "score" ? b.score - a.score : sort === "debt" ? b.debt - a.debt : 0;
+      return diff || a.player.name.localeCompare(b.player.name, "es");
+    });
 
-  return (
-    <>
-      <PageTitle title="Jugadores" description={isAdmin ? "Oficiales: mensualidad del mes actual e historico de pagos. Galletas: deuda acumulada por partido." : "Lista publica de jugadores activos."} />
-      {!isAdmin ? <AdminOnlyNotice label="Vista publica: telefonos, WhatsApp y edicion quedan ocultos." /> : null}
-      {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
-      {isAdmin ? <Card className="mb-4 flex gap-2"><input className="h-10 min-w-0 flex-1 rounded-md border border-(--border) bg-(--panel-strong) px-3 text-sm text-white" value={name} onChange={(event) => setName(event.target.value)} placeholder="Nombre del jugador nuevo" /><Button onClick={addPlayer}><Plus size={16} />Agregar</Button></Card> : null}
-      <Card className="space-y-3">
-        <div>
-          <h2 className="font-semibold">Jugadores</h2>
-          <p className="text-xs text-(--muted)">Ordena por cualquier columna.</p>
-        </div>
-        <PlayerDirectoryTable players={visiblePlayers} data={data} month={month} isAdmin={isAdmin} onEdit={setEditingPlayer} />
-      </Card>
-      {editingPlayer ? (
-        <Modal title={`Editar ${editingPlayer.name}`} onClose={() => setEditingPlayer(null)}>
-          <PlayerEditorForm player={editingPlayer} onSave={savePlayer} players={data.players} allowMerge={false} />
-        </Modal>
-      ) : null}
-    </>
-  );
-}
+  function clearFilters() {
+    setQuery(""); setPlan(""); setRole("");
+  }
 
-function PaymentHistory({ payments }: { payments: MonthlyPayment[] }) {
-  const recent = [...payments].sort((a, b) => a.monthKey.localeCompare(b.monthKey)).slice(-6);
-  if (recent.length === 0) return null;
-  const styles = {
-    paid: "bg-(--green)/15 text-(--green)",
-    unpaid: "bg-(--red)/15 text-(--red)",
-    promised: "bg-(--gold)/15 text-(--gold)",
-  };
-  return (
-    <div className="mt-1 flex flex-wrap gap-1">
-      {recent.map((payment) => (
-        <span
-          key={payment.id}
-          title={`${payment.monthKey}: ${payment.paymentStatus}`}
-          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${styles[payment.paymentStatus]}`}
-        >
-          {payment.monthKey.slice(5)}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-type PlayerDirectorySortKey = "position" | "name" | "plan" | "nickname" | "played" | "points" | "status" | "debt";
-
-function PlayerDirectoryTable({ players, data, month, isAdmin, onEdit }: { players: Player[]; data: SifupData; month: string; isAdmin: boolean; onEdit: (player: Player) => void }) {
-  const canViewFinances = Boolean(data.clubFinance.id);
-  const [sort, setSort] = useState<{ key: PlayerDirectorySortKey; direction: "asc" | "desc" }>({ key: "name", direction: "asc" });
-  const ratings = buildStandingsMap(data);
-  const rows = players.map((player) => {
-    const isMonthly = isPlayerMonthlyForMonth(player.id, month, data.players, data.monthlyPayments);
-    const payment = isMonthly ? monthlyPaymentFor(player, month, data.monthlyPayments.find((item) => item.playerId === player.id && item.monthKey === month)) : undefined;
-    const debt = isMonthly
-      ? data.monthlyPayments.filter((item) => item.playerId === player.id).reduce((sum, item) => sum + Math.max(item.expectedAmount - item.amountPaid, 0), 0)
-      : data.matchPlayers.filter((item) => item.playerId === player.id).reduce((sum, item) => sum + Math.max(item.amountDue - item.amountPaid, 0), 0);
-    const history = payment ? upsertMonthlyPayment(data.monthlyPayments.filter((item) => item.playerId === player.id), payment) : [];
-    const stats = computePlayerStats(player, data);
-    return { player, isMonthly, payment, debt, history, played: stats.played, points: stats.points };
-  });
-  const sortedRows = [...rows].sort((left, right) => {
-    const value = (row: typeof rows[number]) => {
-      if (sort.key === "position") return roleLabel(row.player);
-      if (sort.key === "name") return row.player.name;
-      if (sort.key === "plan") return row.isMonthly ? "monthly" : "perMatch";
-      if (sort.key === "nickname") return row.player.nickname;
-      if (sort.key === "played") return row.played;
-      if (sort.key === "points") return row.points;
-      if (sort.key === "status") return row.payment?.paymentStatus ?? "";
-      return row.debt;
+  async function addPlayer(position: string) {
+    if (!name.trim() || saving || !isAdmin) return;
+    const selected = playingRoles.find(r => r === position);
+    const now = new Date().toISOString();
+    const player: Player = {
+      id: newPlayerId(name.trim(), data.players.map(item => item.id)), name: name.trim(), nickname: name.trim().split(" ")[0],
+      phone: "", paymentPlan: "perMatch", skillLevel: 3, active: true, shortName: name.trim().slice(0, 3).toUpperCase(),
+      isGoalkeeper: selected ? selected === "Arquero" : name.toLowerCase().includes("arquero"), createdAt: now, updatedAt: now,
+      ...(selected ? { positionProfile: { position: selected, roles: [selected], levels: {} } } : {}),
     };
-    const leftValue = value(left);
-    const rightValue = value(right);
-    const comparison = typeof leftValue === "number" && typeof rightValue === "number" ? leftValue - rightValue : String(leftValue).localeCompare(String(rightValue), "es");
-    return sort.direction === "asc" ? comparison : -comparison;
-  });
-  const toggleSort = (key: PlayerDirectorySortKey) => setSort((current) => ({ key, direction: current.key === key && current.direction === "asc" ? "desc" : "asc" }));
-  const columns: { key: PlayerDirectorySortKey; label: string; className?: string }[] = [
-    { key: "position", label: "Posición", className: "text-left" },
-    { key: "name", label: "Jugador", className: "text-left" },
-    { key: "plan", label: "Tipo" },
-    { key: "nickname", label: "Apodo", className: "text-left" },
-    { key: "played", label: "PJ" },
-    { key: "points", label: "Pts", className: "text-(--gold)" },
-    { key: "status", label: "Pago" },
-    { key: "debt", label: "Deuda" },
-  ];
+    setSaving(true);
+    try {
+      await savePlayerAction(player);
+      commit(upsertPlayer(data, player));
+      clearFilters(); setQuery(player.name); setName(""); setAdding(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo guardar el jugador.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
+  const grid = `grid items-center gap-2 py-3 text-center ${finance ? "grid-cols-[1fr_50px_68px_12px] md:grid-cols-[2fr_1.4fr_.8fr_1fr_1.2fr_16px]" : "grid-cols-[1fr_54px_60px_12px] md:grid-cols-[2fr_1.4fr_.8fr_1fr_16px]"}`;
   return (
-    <div className="overflow-x-auto rounded-lg border border-(--border)">
-      <table className="w-full min-w-[520px] text-sm">
-        <thead className="border-b border-(--border) bg-white/[0.04] text-[10px] font-black uppercase tracking-wide text-(--muted)">
-          <tr>
-            {columns.filter(column => canViewFinances || !["plan", "status", "debt"].includes(column.key)).map((column) => {
-              const active = sort.key === column.key;
-              return <th key={column.key} aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"} className={`px-3 py-2 text-center ${column.className ?? ""}`}><button type="button" onClick={() => toggleSort(column.key)} className="inline-flex items-center gap-1 hover:text-white">{column.label}<span aria-hidden="true" className={active ? "text-white" : "text-(--muted)/60"}>{active ? (sort.direction === "asc" ? "↑" : "↓") : "↕"}</span></button></th>;
-            })}
-            {canViewFinances ? <th className="px-3 py-2 text-center">Historial</th> : null}
-            {isAdmin ? <th className="px-3 py-2 text-center">Acciones</th> : null}
-          </tr>
-        </thead>
-        <tbody>
-          {sortedRows.map(({ player, isMonthly, payment, debt, history, played, points }) => {
-            const whatsapp = whatsappHref(player.phone);
-            return <tr key={player.id} className="border-b border-(--border) last:border-0 hover:bg-white/[0.04]">
-              <td className="px-3 py-2 text-center text-xs font-bold">{player.isGoalkeeper ? "🧤 " : ""}{roleLabel(player)} <HandicapStars value={handicapFor(player, ratings.get(player.id))} /></td>
-              <td className="px-3 py-3 font-bold text-white"><Link href={`/players/${player.id}`} className="hover:underline">{player.name}</Link></td>
-              {canViewFinances ? <td className="px-3 py-3 text-center text-xs font-bold text-(--muted)">{isMonthly ? "Oficial" : "Galleta"}</td> : null}
-              <td className="px-3 py-3 text-(--muted)">{player.nickname || "Sin pseudónimo"}</td>
-              <td className="px-3 py-3 text-center font-bold text-white">{played}</td>
-              <td className="px-3 py-3 text-center font-black text-(--gold)">{points}</td>
-              {canViewFinances ? <><td className="px-3 py-3 text-center">{isMonthly ? <PaymentBadge status={payment?.paymentStatus ?? "unpaid"} /> : <span className="text-xs font-bold text-(--muted)">Por partido</span>}</td>
-              <td className={`px-3 py-3 text-center font-bold ${debt > 0 ? "text-(--red)" : "text-(--green)"}`}>{formatCurrency(debt)}</td>
-              <td className="px-3 py-3">{isMonthly ? <PaymentHistory payments={history} /> : <span className="text-xs text-(--muted)">—</span>}</td></> : null}
-              {isAdmin ? <td className="px-3 py-2"><div className="flex justify-center gap-1">{whatsapp ? <a href={whatsapp} target="_blank" rel="noreferrer" className="rounded-md p-1.5 text-(--green) hover:bg-(--green)/15" aria-label={`WhatsApp ${player.name}`} title="WhatsApp"><MessageCircle size={16} /></a> : null}<button type="button" onClick={() => onEdit(player)} className="rounded-md p-1.5 text-(--muted) hover:bg-white/[0.14]" aria-label={`Editar ${player.name}`} title="Editar"><Pencil size={16} /></button></div></td> : null}
-            </tr>;
-          })}
-        </tbody>
-      </table>
+    <div className="mx-auto max-w-[1000px]">
+      <header className="mb-5 flex items-center justify-between">
+        <h1 className="text-2xl font-bold sm:text-3xl">Jugadores</h1>
+        {isAdmin && <Button onClick={() => { setError(""); setAdding(true); }}><Plus size={16} />Agregar</Button>}
+      </header>
+      <div className={`grid grid-cols-2 gap-2 ${finance ? "sm:grid-cols-[2fr_1fr_1fr]" : "sm:grid-cols-[2fr_1fr]"}`}>
+        <input className={`${fieldClass} col-span-2 sm:col-span-1`} type="search" aria-label="Buscar por nombre o apodo" placeholder="Buscar por nombre o apodo" value={query} onChange={e => setQuery(e.target.value)} />
+        <select className={`${fieldClass} ${finance ? "" : "col-span-2 sm:col-span-1"}`} aria-label="Posición" value={role} onChange={e => setRole(e.target.value)}>
+          <option value="">Toda posición</option>{[...playingRoles, "Sin definir"].map(r => <option key={r}>{r}</option>)}
+        </select>
+        {finance && <select className={fieldClass} aria-label="Tipo de jugador" value={plan} onChange={e => setPlan(e.target.value)}>
+          <option value="">Todos los tipos</option><option>Oficial</option><option>Galleta</option>
+        </select>}
+      </div>
+      <div className="my-2 flex items-center justify-between text-xs text-(--muted) sm:text-sm">
+        <span aria-live="polite">{rows.length} de {players.length} jugadores</span>
+        <select className="min-h-11 cursor-pointer bg-(--bg-deep)" aria-label="Ordenar por" value={sort} onChange={e => setSort(e.target.value)}>
+          <option value="name">Nombre A–Z</option><option value="played">Más partidos</option><option value="score">Mejor nota</option>
+          {finance && <option value="debt">Mayor deuda</option>}
+        </select>
+      </div>
+      <section className="panel px-3 sm:px-5" aria-label="Directorio de jugadores">
+        <div className={`${grid} text-xs text-(--muted) sm:text-sm`}>
+          <span className="text-left">Jugador</span><span className="hidden text-left md:block">Posición</span>
+          <span className={finance ? "hidden md:block" : ""}>Partidos</span><span>Nota histórica</span>{finance && <span>Saldo pendiente</span>}
+        </div>
+        {rows.map(({player, plan, played, score, debt}) => (
+          <Link key={player.id} href={`/players/${player.id}`} className={`${grid} min-h-17 border-t border-(--border) text-sm tabular-nums hover:bg-white/5 sm:text-base`}>
+            <span className="flex min-w-0 items-center gap-3 text-left">
+              <span aria-hidden="true" className="hidden size-9 shrink-0 place-items-center rounded-full bg-[#213521] text-(--lime) sm:grid">{player.name[0]?.toUpperCase()}</span>
+              <span className="wrap-anywhere"><b>{player.name}</b>
+                <small className="block text-xs text-(--muted)">{[!player.active && "Inactivo", finance && plan, player.nickname !== player.name && player.nickname].filter(Boolean).join(" · ")}</small>
+                <small className="block text-xs text-(--muted) md:hidden">{roleLabel(player)}</small>
+              </span>
+            </span>
+            <span className="hidden text-left text-sm text-(--muted) md:block">{roleLabel(player)}</span>
+            <span className={finance ? "hidden md:block" : ""}>{played}</span>
+            <span className="font-semibold">{score ? grade.format(score) : "—"}</span>
+            {finance && <span className={`text-xs sm:text-sm ${debt ? "text-orange-200" : "text-(--muted)"}`}>{debt ? formatCurrency(debt) : "Al día"}</span>}
+            <ChevronRight size={14} className="text-(--muted)" />
+          </Link>
+        ))}
+        {!rows.length && <div className="border-t border-(--border) py-6 text-center text-sm">No hay jugadores que coincidan. <button className="cursor-pointer text-(--lime)" onClick={clearFilters}>Limpiar filtros</button></div>}
+      </section>
+      {adding && isAdmin && <Modal title="Nuevo jugador" onClose={() => { if (!saving) setAdding(false); }}>
+        <form className="grid gap-4" onSubmit={e => { e.preventDefault(); void addPlayer(String(new FormData(e.currentTarget).get("position"))); }}>
+          <input className={fieldClass} aria-label="Nombre del jugador" required placeholder="Nombre del jugador" value={name} onChange={e => setName(e.target.value)} />
+          <select className={fieldClass} aria-label="Posición del nuevo jugador" name="position"><option value="">Sin definir</option>{playingRoles.map(r => <option key={r}>{r}</option>)}</select>
+          {error && <p role="alert" className="text-orange-200">{error}</p>}
+          <Button type="submit" disabled={!name.trim() || saving}>{saving ? "Guardando…" : "Agregar jugador"}</Button>
+        </form>
+      </Modal>}
     </div>
   );
 }
-
 
 function PlayerAccessCard({ playerId, playerLogin, editHref }: {
   playerId: string;
@@ -364,6 +345,7 @@ export function PlayerDetailPage({
   const [tab, setTab] = useState("Partidos");
   const [showSchedule, setShowSchedule] = useState(false);
   const [hideAbsent, setHideAbsent] = useState(false);
+  const [explain, setExplain] = useState(false);
   const [manage, setManage] = useState("");
   const player = data.players.find((item) => item.id === id);
   if (!player) return <PageTitle title="Jugador no encontrado" description="No existe en la base de datos." />;
@@ -371,6 +353,8 @@ export function PlayerDetailPage({
   const stats = computePlayerStats(player, data);
   const standings = buildStandingsMap(data);
   const standing = standings.get(player.id) ?? standings.get(player.name.toLowerCase());
+  const career = standing?.career;
+  const whatsapp = isAdmin ? whatsappHref(player.phone) : null;
   const history = data.matches.map((match) => ({
     match,
     row: data.matchPlayers.find((row) => row.matchId === match.id && matchRowBelongsToPlayer(row, player, data.players)),
@@ -413,7 +397,7 @@ export function PlayerDetailPage({
 
   const finance = Boolean(data.clubFinance.id);
   const monthly = finance && isPlayerMonthlyForMonth(id, currentMonthKey(), data.players, data.monthlyPayments);
-  const debt = monthSummaries.reduce((sum, m) => sum + m.monthlyDebt + m.galletaDebt, 0);
+  const debt = pendingBalance(monthSummaries);
   const nextFee = [...monthSummaries].reverse().find((m) => m.isFutureMonth && m.isMonthly && !m.paid);
   const selected = canPayments && finance ? monthSummaries.find((m) => m.monthKey === manage) : undefined;
   const tabs = ["Partidos", ...(finance ? ["Pagos"] : []), ...(canManageLogins ? ["Cuenta"] : [])];
@@ -445,6 +429,7 @@ export function PlayerDetailPage({
           </div>
           <p className="mt-1 text-sm text-(--muted)">Posición: <b className="text-(--lime)">{roleLabel(player)}</b>{player.nickname && player.nickname !== player.name && ` · ${player.nickname}`}</p>
         </div>
+        {whatsapp && <a href={whatsapp} target="_blank" rel="noreferrer" className={linkButtonClass} aria-label={`WhatsApp ${player.name}`}><MessageCircle size={16} /></a>}
         {isAdmin && <Link href={editHref} className={linkButtonClass} aria-label="Editar jugador"><Pencil size={16} /><span className="hidden sm:inline">Editar</span></Link>}
       </header>
       <div className={`grid gap-4 ${finance ? "min-[900px]:grid-cols-[1.65fr_1fr]" : ""}`}>
@@ -471,6 +456,24 @@ export function PlayerDetailPage({
           {nextFee && <p className="border-t border-(--border) pt-3 text-sm text-(--muted)">Próxima cuota · {monthTitle(nextFee.monthKey)} · {formatCurrency(nextFee.amount)}</p>}
         </section>}
       </div>
+      {career && standing?.performance ? (
+        <section className="grid grid-cols-4 items-center gap-x-1 gap-y-4 border-b border-(--border) py-5 text-center text-xs text-(--muted) md:grid-cols-[2fr_repeat(4,1fr)_1.4fr] md:text-sm">
+          <div className="col-span-2 text-left md:col-span-1">
+            <h2 className="text-base font-bold text-white">Trayectoria</h2>
+            <p>Jugador desde el {new Date(`${career.since}T12:00:00`).toLocaleDateString("es-CL", { day: "numeric", month: "short", year: "numeric" })}</p>
+          </div>
+          {[["Partidos", standing.performance.games], ["Victorias", career.wins], ["Empates", career.draws], ["Derrotas", career.losses]].map(([label, value]) => (
+            <div key={label}><b className="block text-xl text-white">{value}</b>{label}</div>
+          ))}
+          <button type="button" className="col-span-2 col-start-3 row-start-1 cursor-pointer text-right hover:text-(--lime) md:col-auto md:row-auto md:text-center" onClick={() => setExplain(true)}>
+            <b className="block text-xl text-white">{grade.format(standing.performance.historical)} / 5</b>Nota histórica ⓘ
+          </button>
+        </section>
+      ) : <p className="pt-4 text-sm text-(--muted)">Sin partidos con resultado registrado.</p>}
+      {explain && <Modal title="Nota histórica" onClose={() => setExplain(false)}>
+        <p>Promedio de todos los partidos jugados con resultado: victoria 5, empate 3 y derrota 1. Las ausencias no cuentan.</p>
+        <p className="mt-3 text-(--muted)">La trayectoria empieza en el primer partido registrado con resultado. El ranking solo considera las últimas {STANDINGS_WINDOW} fechas del grupo.</p>
+      </Modal>}
       <div className="my-4 flex gap-5 border-b border-(--border)">
         {tabs.map((name) => <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)} className="cursor-pointer border-b-3 border-transparent px-1 py-3 text-sm font-semibold text-(--muted) hover:text-white aria-pressed:border-(--lime) aria-pressed:text-(--lime)">{name}</button>)}
       </div>
