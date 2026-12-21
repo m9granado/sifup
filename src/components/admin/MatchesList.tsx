@@ -1,45 +1,94 @@
 import Link from "next/link";
-import { ChevronRight } from "lucide-react";
-import { matchesOverview, matchStatusLabels as labels } from "@/lib/matches-overview";
-import { summarizeMatch } from "@/lib/store";
+import { ArrowRight, ChevronRight } from "lucide-react";
+import { matchesOverview, matchStatusLabels } from "@/lib/matches-overview";
 import { squadTargetFor } from "@/lib/sifup-constants";
 import type { Match, SifupData } from "@/lib/types";
 
-function Status({ match }: { match: Match }) {
-  return <span className={`inline-block rounded-full px-3 py-1 text-xs font-bold ${match.status === "suspended" ? "bg-orange-200/10 text-orange-200" : match.status === "open" ? "bg-amber-200/10 text-amber-200" : match.status === "roster_locked" ? "bg-sky-200/10 text-sky-200" : "bg-emerald-200/10 text-emerald-200"}`}>{labels[match.status] ?? match.status}</span>;
+const focus = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--lime)";
+const shortDate = new Intl.DateTimeFormat("es-CL", { day: "numeric", month: "short", year: "numeric" });
+const longDate = new Intl.DateTimeFormat("es-CL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+function NextMatch({ match, data }: { match?: Match; data: SifupData }) {
+  const players = match ? data.matchPlayers.filter(row => row.matchId === match.id && row.attendanceStatus === "confirmed") : [];
+  const target = match ? squadTargetFor(match) : 0;
+  const royal = match?.matchFormat === "rey_de_la_cancha";
+  const ready = match && players.length === target && (royal
+    ? data.matchTeams.filter(team => team.matchId === match.id && players.filter(row => row.teamId === team.id).length === target / 3).length === 3
+    : ["A", "B"].every(team => players.filter(row => row.team === team).length === target / 2));
+  const status = ready ? "Equipos listos" : players.length === target ? "Completo" : players.length > target ? "Cupo excedido" : "Faltan jugadores";
+
+  return (
+    <section aria-labelledby="next-match-title" className="relative isolate overflow-hidden rounded-2xl border border-(--border) bg-linear-to-r from-[#0c201c] to-[#094938] p-5 sm:p-6">
+      <svg aria-hidden="true" className="pointer-events-none absolute -right-16 top-1/2 -z-10 w-64 -translate-y-1/2 -rotate-15 opacity-10 sm:-right-6 sm:w-72 sm:opacity-20" viewBox="0 0 280 280" fill="none" stroke="#abedbb" strokeWidth="2">
+        <rect x="6" y="28" width="350" height="220" />
+        <circle cx="181" cy="138" r="48" />
+        <path d="M181 28V248M6 80H65V196H6M6 106H28V170H6" />
+      </svg>
+      <p className="text-xs font-black uppercase tracking-wider text-(--lime)">Próximo partido</p>
+      <h2 id="next-match-title" className="mt-3 text-2xl font-bold tracking-tight text-white first-letter:uppercase sm:text-3xl">
+        {match ? <time dateTime={match.date}>{longDate.format(new Date(`${match.date}T12:00:00`))} <span className="whitespace-nowrap">· {match.time}</span></time> : "Sin fecha programada"}
+      </h2>
+      {match && <>
+        <p className="mt-3 break-words text-sm text-slate-200">{match.location || "Cancha por definir"} · {royal ? "Rey de la cancha" : `${target / 2} contra ${target / 2}`}</p>
+        {match.status === "open" && match.notes && <p className="mt-2 break-words text-sm text-slate-200">{match.notes}</p>}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <strong className="text-white">{players.length} de {target} confirmados</strong>
+          <span className="rounded-full bg-emerald-950/70 px-3 py-1 text-xs font-semibold text-emerald-200">
+            {match.status === "roster_locked" && "Lista cerrada · "}{status}
+          </span>
+        </div>
+        <Link href={`/matches/${match.id}`} className={`mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg bg-(--lime) px-4 text-sm font-bold text-(--bg) hover:brightness-110 ${focus}`}>
+          Ver partido <ArrowRight aria-hidden="true" size={16} />
+        </Link>
+      </>}
+    </section>
+  );
 }
-const fullDate = (date: string) => new Intl.DateTimeFormat("es-CL", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(`${date}T12:00:00`));
+
+function MatchRows({ title, matches, data }: { title: string; matches: Match[]; data: SifupData }) {
+  if (!matches.length) return null;
+  return (
+    <section className="rounded-2xl border border-(--border) bg-(--panel) px-4 pt-5 pb-1 sm:px-6">
+      <h2 className="mb-2 text-lg font-bold text-white">{title}</h2>
+      <ul className="divide-y divide-white/10">
+        {matches.map(match => {
+          const played = match.status === "played";
+          const royal = match.matchFormat === "rey_de_la_cancha";
+          const champion = played && royal ? data.matchTeams.find(team => team.matchId === match.id && team.finalRank === 1) : undefined;
+          const winner = played && !royal ? data.results.find(item => item.matchId === match.id)?.winner : undefined;
+          const color = champion?.color ?? (winner === "A" ? "red" : winner === "B" ? "gold" : undefined);
+          const label = champion ? `Ganó ${champion.name}` : winner === "draw" ? "Empate" : winner ? `Ganó ${winner === "A" ? "Rojo" : "Amarillo"}` : matchStatusLabels[match.status];
+          const tone = color === "gold" ? "text-(--gold)" : color === "red" ? "text-red-300" : match.status === "suspended" ? "text-orange-200" : "text-white";
+          return (
+            <li key={match.id}>
+              <Link href={`/matches/${match.id}`} className={`grid min-h-14 grid-cols-[auto_1fr_auto] items-center gap-3 py-3 text-sm hover:bg-white/5 sm:grid-cols-[30%_1fr_auto] ${focus}`}>
+                <time dateTime={match.date} className="text-slate-200">{shortDate.format(new Date(`${match.date}T12:00:00`))}</time>
+                <div className="min-w-0 break-words">
+                  <strong className={tone}>{label}</strong>
+                  {!played && <p className="text-xs text-slate-300">{match.time} · {match.location || "Cancha por definir"}</p>}
+                  {["open", "suspended"].includes(match.status) && match.notes && <p className="mt-1 text-xs text-slate-300">{match.notes}</p>}
+                </div>
+                <span className="flex items-center text-(--muted)"><span className="max-sm:sr-only">Ver partido</span><ChevronRight aria-hidden="true" size={16} /></span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 
 export function MatchesList({ data, today }: { data: SifupData; today: string }) {
   const { next, months } = matchesOverview(data.matches, today);
   const remaining = months.flatMap(group => group.matches);
-  const confirmed = next ? summarizeMatch(data.matchPlayers.filter(row => row.matchId === next.id)).confirmedCount : 0;
-  const focus = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-200";
-  return <div className="mx-auto max-w-4xl space-y-6">
-    {next ? <section aria-labelledby="next-match-title" className="rounded-2xl border border-emerald-200/30 bg-emerald-950/60 p-5 sm:p-6">
-      <p className="text-xs font-black uppercase tracking-wide text-emerald-200">Próximo partido</p>
-      <h2 id="next-match-title" className="mt-3 text-2xl font-black text-white first-letter:uppercase"><time dateTime={next.date}>{fullDate(next.date)}</time></h2>
-      <p className="mt-2 break-words text-sm text-slate-200">{next.time} · {next.location || "Cancha por definir"}</p>
-      <div className="mt-4"><Status match={next} /></div>
-      {next.status === "open" && next.notes ? <p className="mt-3 break-words text-sm text-slate-200">{next.notes}</p> : null}
-      <p className="mt-4 font-bold text-white">{confirmed} / {squadTargetFor(next)} jugadores</p>
-      <Link href={`/matches/${next.id}`} className={`mt-4 block rounded-lg bg-emerald-200 px-4 py-3 text-center font-black text-emerald-950 hover:bg-emerald-100 ${focus}`}>Ver partido</Link>
-    </section> : <p className="rounded-xl border border-white/15 p-5 text-(--muted)">Sin próxima fecha programada. El historial sigue disponible abajo.</p>}
-    <section aria-labelledby="other-matches">
-      <h2 id="other-matches" className="mb-3 text-sm font-bold text-(--muted)">Calendario e historial</h2>
-      <ul className="space-y-2">
-          {remaining.map(match => {
-            const result = match.status === "played" ? data.results.find(item => item.matchId === match.id) : undefined;
-            const title = result ? result.winner === "draw" ? "Empate" : `Ganó ${result.winner === "A" ? "Rojo" : "Amarillo"}` : `${match.time} · ${match.location || "Cancha por definir"}`;
-            return <li key={match.id}><Link href={`/matches/${match.id}`} className={`flex min-h-20 items-center gap-3 rounded-xl bg-emerald-950/30 px-3 py-3 hover:bg-emerald-950/60 ${focus}`}>
-              <time dateTime={match.date} className="w-14 shrink-0 text-center text-sm font-bold uppercase text-slate-300">{new Intl.DateTimeFormat("es-CL", { day: "numeric", month: "short", year: "numeric" }).format(new Date(`${match.date}T12:00:00`))}</time>
-              <div className="min-w-0 flex-1"><h3 className="break-words text-sm font-bold text-white">{title}</h3><div className="mt-2"><Status match={match} /></div>{["open", "suspended"].includes(match.status) && match.notes ? <p className="mt-2 break-words text-xs text-slate-300">{match.notes}</p> : null}</div>
-              <ChevronRight aria-hidden="true" className="shrink-0 text-slate-300" size={18} /><span className="sr-only">Ver detalle del {fullDate(match.date)}</span>
-            </Link></li>;
-          })}
-        </ul>
-      {!remaining.length ? <p className="py-4 text-(--muted)">No hay más partidos.</p> : null}
-      <p className="mt-4 text-xs text-(--muted)">Lista cerrada significa inscripciones cerradas, no partido jugado. Las fechas suspendidas conservan su detalle.</p>
-    </section>
-  </div>;
+  const future = (match: Match) => match.date >= today && match.status !== "played";
+  const history = remaining.filter(match => !future(match));
+  return (
+    <div className="space-y-5">
+      <NextMatch match={next} data={data} />
+      <MatchRows title="Otras fechas" matches={remaining.filter(future).reverse()} data={data} />
+      <MatchRows title="Partidos anteriores" matches={history} data={data} />
+      {!history.length && <p className="text-sm text-(--muted)">Aún no hay partidos anteriores.</p>}
+    </div>
+  );
 }

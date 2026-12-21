@@ -86,16 +86,15 @@ export function MatchesPage({ initialData }: InitialDataProps) {
   }
 
   return (
-    <>
+    <div className="mx-auto max-w-5xl">
       <PageTitle
         title="Partidos"
-        description="Tu próxima fecha y el historial del equipo."
         action={
           isAdmin ? (
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={createUpcomingMatches} disabled={isPending}>
+              <Button variant="secondary" onClick={createUpcomingMatches} disabled={isPending || !data.matches.length}>
                 <CalendarPlus size={16} />
-                Crear proximas 2 fechas
+                Crear próximas 2 fechas
               </Button>
               <CtaLink href="/matches/new"><Plus size={16} />Nuevo partido</CtaLink>
             </div>
@@ -104,7 +103,7 @@ export function MatchesPage({ initialData }: InitialDataProps) {
       />
       {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
       <MatchesList data={data} today={todayInSantiago()} />
-    </>
+    </div>
   );
 }
 
