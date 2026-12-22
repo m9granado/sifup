@@ -8,7 +8,9 @@ const focus = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visi
 const shortDate = new Intl.DateTimeFormat("es-CL", { day: "numeric", month: "short", year: "numeric" });
 const longDate = new Intl.DateTimeFormat("es-CL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
-function NextMatch({ match, data }: { match?: Match; data: SifupData }) {
+export function NextMatch({ match, data, dashboard }: {
+  match?: Match; data: SifupData; dashboard?: { canManage: boolean };
+}) {
   const players = match ? data.matchPlayers.filter(row => row.matchId === match.id && row.attendanceStatus === "confirmed") : [];
   const target = match ? squadTargetFor(match) : 0;
   const royal = match?.matchFormat === "rey_de_la_cancha";
@@ -16,6 +18,9 @@ function NextMatch({ match, data }: { match?: Match; data: SifupData }) {
     ? data.matchTeams.filter(team => team.matchId === match.id && players.filter(row => row.teamId === team.id).length === target / 3).length === 3
     : ["A", "B"].every(team => players.filter(row => row.team === team).length === target / 2));
   const status = ready ? "Equipos listos" : players.length === target ? "Completo" : players.length > target ? "Cupo excedido" : "Faltan jugadores";
+
+  const teamsLink = dashboard && match?.status === "roster_locked" && (ready || dashboard.canManage);
+  const action = `mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg bg-(--lime) px-4 text-sm font-bold text-(--bg) hover:brightness-110 ${focus}`;
 
   return (
     <section aria-labelledby="next-match-title" className="relative isolate overflow-hidden rounded-2xl border border-(--border) bg-linear-to-r from-[#0c201c] to-[#094938] p-5 sm:p-6">
@@ -28,17 +33,21 @@ function NextMatch({ match, data }: { match?: Match; data: SifupData }) {
       <h2 id="next-match-title" className="mt-3 text-2xl font-bold tracking-tight text-white first-letter:uppercase sm:text-3xl">
         {match ? <time dateTime={match.date}>{longDate.format(new Date(`${match.date}T12:00:00`))} <span className="whitespace-nowrap">· {match.time}</span></time> : "Sin fecha programada"}
       </h2>
+      {!match && dashboard?.canManage && <Link href="/matches/new" className={action}>+ Programar partido</Link>}
       {match && <>
         <p className="mt-3 break-words text-sm text-slate-200">{match.location || "Cancha por definir"} · {royal ? "Rey de la cancha" : `${target / 2} contra ${target / 2}`}</p>
-        {match.status === "open" && match.notes && <p className="mt-2 break-words text-sm text-slate-200">{match.notes}</p>}
+        {!dashboard && match.status === "open" && match.notes && <p className="mt-2 break-words text-sm text-slate-200">{match.notes}</p>}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-sm">
           <strong className="text-white">{players.length} de {target} confirmados</strong>
           <span className="rounded-full bg-emerald-950/70 px-3 py-1 text-xs font-semibold text-emerald-200">
             {match.status === "roster_locked" && "Lista cerrada · "}{status}
           </span>
         </div>
-        <Link href={`/matches/${match.id}`} className={`mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg bg-(--lime) px-4 text-sm font-bold text-(--bg) hover:brightness-110 ${focus}`}>
-          Ver partido <ArrowRight aria-hidden="true" size={16} />
+        {dashboard && <div aria-hidden="true" className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/15">
+          <div className="h-full rounded-full bg-(--lime)" style={{ width: `${Math.min(players.length / target, 1) * 100}%` }} />
+        </div>}
+        <Link href={`/matches/${match.id}${teamsLink ? "/teams" : ""}`} className={action}>
+          {teamsLink ? ready ? "Ver equipos" : "Armar equipos" : dashboard ? "Ver convocatoria" : "Ver partido"} <ArrowRight aria-hidden="true" size={16} />
         </Link>
       </>}
     </section>

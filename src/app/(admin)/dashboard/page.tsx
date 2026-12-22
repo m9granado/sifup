@@ -1,293 +1,86 @@
 import Link from "next/link";
-import { CalendarDays, CircleDollarSign, MapPin, Medal, Trophy } from "lucide-react";
-import { getSifupData } from "@/lib/repository";
+import { NextMatch } from "@/components/admin/MatchesList";
+import { getClientSifupData } from "@/lib/client-sifup-data";
 import { hasPermission } from "@/lib/auth";
 import { santiagoMatchTime, upcomingDashboardMatch } from "@/lib/dashboard-match-time";
-import { TEAM_NAME, squadTargetFor } from "@/lib/sifup-constants";
-import { buildStandings, pointsForMatchRow, standingForMatchRow, standingsLookup } from "@/lib/standings";
-import { formatCurrency, playerForMatchRow, sortByWhatsappOrder, summarizeMatch, whatsappOrderFor } from "@/lib/store";
-import type { Match, MatchPlayer, MatchResult, Player, Team, Winner } from "@/lib/types";
+import { STANDINGS_WINDOW, TEAM_NAME, squadTargetFor } from "@/lib/sifup-constants";
+import { computePlayerStats } from "@/lib/standings";
+import { formatCurrency, summarizeMatch } from "@/lib/store";
 
-type ResultWithMatch = { result: MatchResult; match: Match };
-
-function matchTime(match: { date: string; time: string }) {
-  return `${match.date} ${match.time}`;
-}
-
-
-function matchDateLabel(match: { weekLabel: string; date: string; time: string }) {
-  return `${match.weekLabel || match.date} - ${match.time}`;
-}
-
-function winnerLabel(winner: Winner) {
-  if (winner === "draw") return "Empate";
-  return `Gano ${winner === "A" ? "Rojo" : "Amarillo"}`;
-}
-
-function rowTeamClasses(team: Team) {
-  if (team === "A") return "border-(--red)/40 bg-(--red)/12 text-(--red)";
-  if (team === "B") return "border-(--gold)/45 bg-(--gold)/12 text-(--gold)";
-  return "border-(--border) bg-white/[0.05] text-(--muted)";
-}
-
-function playerNickname(row: MatchPlayer, players: Player[]) {
-  return playerForMatchRow(row, players)?.nickname || row.name;
-}
-
-function playerInitials(player: string, nickname?: string) {
-  return (nickname || player).slice(0, 2).toUpperCase();
-}
-
-function topConfirmedRows(rows: MatchPlayer[], players: Player[], lookup: ReturnType<typeof standingsLookup>) {
-  return [...rows]
-    .sort((a, b) => {
-      const standingA = standingForMatchRow(a, players, lookup);
-      const standingB = standingForMatchRow(b, players, lookup);
-      const rankA = standingA?.rank ?? Number.MAX_SAFE_INTEGER;
-      const rankB = standingB?.rank ?? Number.MAX_SAFE_INTEGER;
-      if (rankA !== rankB) return rankA - rankB;
-      const pointsA = standingA?.points ?? -1;
-      const pointsB = standingB?.points ?? -1;
-      if (pointsA !== pointsB) return pointsB - pointsA;
-      return whatsappOrderFor(a) - whatsappOrderFor(b) || a.name.localeCompare(b.name);
-    })
-    .slice(0, 4);
-}
-
-function pointsRowsForResult(rows: MatchPlayer[], winner: Winner | undefined) {
-  if (!winner) return [];
-  return rows.filter((row) => row.team === "A" || row.team === "B");
-}
+const dateLabel = new Intl.DateTimeFormat("es-CL", { day: "numeric", month: "long", timeZone: "America/Santiago" });
+const row = "flex min-h-12 items-center justify-between gap-3 py-3 text-sm hover:bg-white/5";
 
 export default async function Page() {
-  const data = await getSifupData();
-  const canViewPayments = await hasPermission("payments");
+  const [data, canManage, canViewPayments] = await Promise.all([
+    getClientSifupData(), hasPermission("matches"), hasPermission("payments"),
+  ]);
   const now = new Date();
-  const nextMatch = upcomingDashboardMatch(data.matches, now);
-  const nextMatchRows = nextMatch ? sortByWhatsappOrder(data.matchPlayers.filter((row) => row.matchId === nextMatch.id && row.attendanceStatus === "confirmed")) : [];
-  const nextMatchSummary = summarizeMatch(nextMatchRows);
-  const nextMatchTarget = nextMatch ? squadTargetFor(nextMatch) : squadTargetFor({});
-  const nextMatchMissing = Math.max(nextMatchTarget - nextMatchSummary.confirmedCount, 0);
-
-  const resultItems: ResultWithMatch[] = data.results.flatMap((result) => {
-    const match = data.matches.find((item) => item.id === result.matchId);
-    return match && santiagoMatchTime(match) < now.getTime() ? [{ result, match }] : [];
-  });
-  const lastResult = resultItems.sort((a, b) => matchTime(b.match).localeCompare(matchTime(a.match)))[0];
-  const lastResultRows = lastResult ? sortByWhatsappOrder(data.matchPlayers.filter((row) => row.matchId === lastResult.match.id && row.attendanceStatus === "confirmed")) : [];
-  const winner = lastResult?.result.winner;
-  const fullStandings = buildStandings(data);
-  const standingMap = standingsLookup(fullStandings);
-  const standings = fullStandings.slice(0, 5);
-  const nextTopRows = topConfirmedRows(nextMatchRows, data.players, standingMap);
-  const scoringRows = pointsRowsForResult(lastResultRows, winner);
+  const next = upcomingDashboardMatch(data.matches, now);
+  const remaining = next ? squadTargetFor(next) - data.matchPlayers.filter(item => item.matchId === next.id && item.attendanceStatus === "confirmed").length : 0;
+  const nextStep = !next ? "Sin programar" : next.status === "roster_locked" ? "Lista cerrada"
+    : remaining > 0 ? `${remaining} ${remaining === 1 ? "cupo libre" : "cupos libres"}`
+    : remaining === 0 ? "Plantel completo" : "Cupo excedido";
+  const previous = data.matches.filter(match => match.status !== "suspended" && santiagoMatchTime(match) < now.getTime())
+    .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+  const last = previous.flatMap(match => {
+    const date = dateLabel.format(santiagoMatchTime(match));
+    if (match.matchFormat === "rey_de_la_cancha") {
+      const champion = data.matchTeams.find(team => team.matchId === match.id && team.finalRank === 1);
+      return champion ? [{ match, date, label: `Ganó ${champion.name}`, color: String(champion.color) }] : [];
+    }
+    const winner = data.results.find(result => result.matchId === match.id)?.winner;
+    if (!winner) return [];
+    return [{ match, date, label: winner === "draw" ? "Empate" : `Ganó ${TEAM_NAME[winner]}`,
+      color: winner === "A" ? "red" : winner === "B" ? "gold" : "" }];
+  })[0];
+  const pending = canViewPayments && last ? data.matchPlayers.filter(item => item.matchId === last.match.id && item.attendanceStatus !== "out" && item.amountDue > item.amountPaid) : [];
+  const standings = data.players.map(player => ({ player, ...computePlayerStats(player, data) }))
+    .sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.played - a.played).slice(0, 5);
 
   return (
-    <>
-      <section className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="label-row">
-            <span>SIFUP</span>
-            <strong>Portada</strong>
-          </div>
-          <h1 className="mt-2 text-3xl font-black text-white sm:text-4xl">Resumen de la semana</h1>
-        </div>
-        <p className="max-w-xl text-sm text-(--muted)">Proximo partido primero, ranking vivo y ultimo resultado con los puntos que sumaron.</p>
-      </section>
-
-      <div className="grid gap-4 xl:grid-cols-[1.22fr_0.78fr]">
-        <section className="panel overflow-hidden">
-          <div className="border-b border-(--green)/25 bg-(--green)/10 p-5">
-            <p className="text-xs font-bold uppercase tracking-wide text-(--lime)">Proximo partido</p>
-            {nextMatch ? (
-              <>
-                <div className="mt-3 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-                  <div>
-                    <h2 className="text-3xl font-black text-white sm:text-4xl">{nextMatch.weekLabel || nextMatch.date}</h2>
-                    <div className="mt-4 flex flex-wrap gap-3 text-sm">
-                      <p className="flex items-center gap-2 text-white">
-                        <CalendarDays size={16} className="text-(--cyan)" />
-                        <span>{nextMatch.date} · {nextMatch.time}</span>
-                      </p>
-                      <p className="flex items-start gap-2 text-(--muted)">
-                        <MapPin size={16} className="mt-0.5 text-(--gold)" />
-                        <span>{nextMatch.location}</span>
-                      </p>
-                    </div>
-                  </div>
-                  <Link href={`/matches/${nextMatch.id}`} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-(--green) bg-(--green) px-3 text-sm font-bold text-(--bg-deep) transition hover:bg-(--green-dark) hover:text-white">
-                    <CircleDollarSign size={16} />
-                    Ver partido
-                  </Link>
-                </div>
-                <div className="mt-5 space-y-3">
-                  <div className={`relative overflow-hidden rounded-xl border p-5 sm:p-6 ${nextMatchMissing > 0 ? "border-(--red)/50 bg-(--red)/14" : "border-(--green)/45 bg-(--green)/12"}`}>
-                    <div className={`absolute inset-y-0 left-0 w-2 ${nextMatchMissing > 0 ? "bg-(--red)" : "bg-(--green)"}`} aria-hidden="true" />
-                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.16),transparent_34%)]" aria-hidden="true" />
-                    <div className="relative grid gap-5 lg:grid-cols-[minmax(0,1fr)_220px] lg:items-end">
-                      <div className="max-w-2xl">
-                        <p className={`inline-flex items-center rounded-full border px-3 py-1 text-[11px] font-black uppercase tracking-[0.24em] ${nextMatchMissing > 0 ? "border-(--red)/40 bg-(--red)/18 text-(--red)" : "border-(--green)/40 bg-(--green)/18 text-(--green)"}`}>
-                          {nextMatchMissing > 0 ? `Falta para ${nextMatchTarget}` : "Plantel listo"}
-                        </p>
-                        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-5">
-                          <p className={`text-7xl font-black leading-none sm:text-8xl ${nextMatchMissing > 0 ? "text-(--red)" : "text-(--green)"}`}>
-                            {nextMatchMissing > 0 ? nextMatchMissing : nextMatchTarget}
-                          </p>
-                          <div className="pb-1">
-                            <p className={`text-3xl font-black uppercase leading-none sm:text-5xl ${nextMatchMissing > 0 ? "text-(--red)" : "text-(--green)"}`}>
-                              {nextMatchMissing > 0 ? "faltan" : "completos"}
-                            </p>
-                            <p className="mt-2 text-sm font-black uppercase tracking-[0.2em] text-white/55">
-                              para cerrar el partido
-                            </p>
-                          </div>
-                        </div>
-                        <p className="mt-4 max-w-xl text-sm font-bold text-white/80 sm:text-base">
-                          {nextMatchMissing > 0 ? "Todavia no llegamos al minimo fuerte para armar el partido con holgura." : "Ya esta el cupo completo para cerrar el partido sin depender de nadie mas."}
-                        </p>
-                      </div>
-                      <div className="grid min-w-[160px] gap-2 rounded-lg border border-white/10 bg-black/20 p-4 text-right backdrop-blur-[2px]">
-                        <p className="text-[11px] font-black uppercase tracking-[0.24em] text-white/55">Confirmados</p>
-                        <p className="text-4xl font-black leading-none text-white sm:text-5xl">
-                          {nextMatchSummary.confirmedCount}
-                          <span className="ml-1 text-xl text-white/45">/ {nextMatchTarget}</span>
-                        </p>
-                        <p className="text-xs font-bold uppercase tracking-wide text-white/55">
-                          {nextMatchMissing > 0 ? "objetivo de cancha" : "plantel completo"}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                  {canViewPayments && <div className="ml-auto max-w-sm rounded-lg border border-(--pink)/45 bg-(--pink)/12 p-4">
-                    <p className="text-[11px] font-black uppercase tracking-wide text-(--muted)">Falta cobrar</p>
-                    <p className="mt-2 text-4xl font-black leading-none text-(--pink)">{formatCurrency(nextMatchSummary.pendingAmount)}</p>
-                    <p className="mt-2 text-sm font-semibold text-(--muted)">saldo pendiente del partido</p>
-                  </div>}
-                </div>
-              </>
-            ) : (
-              <div className="mt-3 rounded-md border border-(--gold)/40 bg-(--gold)/15 p-4">
-                <p className="text-2xl font-black text-(--gold)">Hay que reservar</p>
-                <p className="mt-1 text-sm text-(--muted)">No hay otra fecha disponible cargada.</p>
-              </div>
-            )}
-          </div>
-
-          {nextMatch ? (
-            <div className="p-5">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-lg font-black text-white">Top 4 confirmados por ranking</h3>
-                  <p className="mt-1 text-sm text-(--muted)">Ordenado por puntos actuales; color segun equipo guardado.</p>
-                </div>
-                <Medal size={20} className="text-(--gold)" />
-              </div>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                {nextTopRows.map((row) => {
-                  const standing = standingForMatchRow(row, data.players, standingMap);
-                  return (
-                    <article key={row.id} className={`rounded-lg border p-3 ${rowTeamClasses(row.team)}`}>
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-black uppercase tracking-wide">Ranking #{standing?.rank ?? "SR"}</p>
-                        <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px] font-black uppercase">{TEAM_NAME[row.team]}</span>
-                      </div>
-                      <h4 className="mt-3 truncate text-lg font-black text-white">{playerNickname(row, data.players)}</h4>
-                      <p className="mt-1 text-sm font-semibold text-white/75">{standing?.points ?? 0} pts</p>
-                    </article>
-                  );
-                })}
-                {nextTopRows.length === 0 ? <p className="text-sm text-(--muted)">Todavia no hay confirmados para mostrar.</p> : null}
-              </div>
-            </div>
-          ) : null}
-        </section>
-
-        <div className="grid gap-4">
-          <section className="panel p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-(--muted)">Ranking actual</p>
-                <h2 className="mt-2 text-xl font-black text-white">Top 5 jugadores</h2>
-              </div>
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-(--gold)/35 bg-(--gold)/15 text-(--gold)">
-                <Medal size={18} />
-              </span>
-            </div>
-
-            <div className="mt-4 divide-y divide-(--border)">
-              {standings.map((row, index) => (
-                <article key={row.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-                  <span className="w-5 text-sm font-black text-(--muted)">#{index + 1}</span>
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-(--border) bg-white/[0.06] text-sm font-black text-white">
-                    {row.shortName ? row.shortName.toUpperCase() : playerInitials(row.name, row.nickname)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="truncate text-sm font-black text-white">{row.nickname || row.name}</h3>
-                      {canViewPayments && <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${row.plan === "monthly" ? "bg-(--cyan)/15 text-(--cyan)" : "bg-(--pink)/15 text-(--pink)"}`}>
-                        {row.plan === "monthly" ? "Mensual" : "Galleta"}
-                      </span>}
-                    </div>
-                    <p className="mt-0.5 text-xs text-(--muted)">{row.played} PJ · {row.wins} PG · {row.form}</p>
-                  </div>
-                  <div className="text-right">
-                    <strong className="text-2xl font-black text-white">{row.points}</strong>
-                    <p className="text-[10px] font-bold uppercase tracking-wide text-(--muted)">pts</p>
-                  </div>
-                </article>
-              ))}
-            </div>
-
-            <Link href="/standings" className="mt-4 inline-flex h-10 items-center justify-center rounded-md border border-(--border) bg-white/[0.06] px-3 text-sm font-bold text-white transition hover:bg-white/[0.12]">
-              Ver ranking
+    <div className="mx-auto max-w-5xl text-white">
+      <h1 className="mb-4 text-2xl font-bold tracking-tight">Esta semana</h1>
+      <div className="grid items-start gap-4 lg:grid-cols-[1.35fr_1fr]">
+        <div className="min-w-0 space-y-4">
+          <NextMatch match={next} data={data} dashboard={{ canManage }} />
+          <section className="panel px-5 pt-5 pb-2">
+            <h2 className="mb-2 text-lg font-bold">Pendientes</h2>
+            {canViewPayments && last && <Link href="/payments" className={`${row} border-b border-(--border)`}>
+              <span><strong>{pending.length ? `${pending.length} ${pending.length === 1 ? "cobro pendiente" : "cobros pendientes"}` : "Todos al día"}</strong>
+                <span className="mt-1 block text-(--muted)">Partido del {last.date}</span></span>
+              <span className="shrink-0 font-semibold text-(--gold)">{formatCurrency(summarizeMatch(pending).pendingAmount)} →</span>
+            </Link>}
+            <Link href={next ? `/matches/${next.id}` : "/matches"} className={row}>
+              <span><strong>Próxima fecha</strong><span className="mt-1 block text-(--muted)">{nextStep}</span></span>
+              <span className="text-(--lime)">{next ? "Ver partido" : "Ver calendario"} →</span>
             </Link>
           </section>
-
-          <section className="panel overflow-hidden">
-            <div className={`border-b p-4 ${winner === "A" ? "border-(--red)/35 bg-(--red)/12" : winner === "B" ? "border-(--gold)/45 bg-(--gold)/12" : "border-(--border) bg-white/[0.03]"}`}>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs font-bold uppercase tracking-wide text-(--muted)">Ultimo partido</p>
-                {winner ? (
-                  <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 ${winner === "A" ? "border-(--red)/50 bg-(--red)/15 text-(--red)" : winner === "B" ? "border-(--gold)/50 bg-(--gold)/15 text-(--gold)" : "border-(--border) bg-white/[0.06] text-white"}`}>
-                    <Trophy size={15} />
-                    <span className="text-xs font-black uppercase tracking-wide">{winnerLabel(winner)}</span>
-                  </span>
-                ) : null}
-              </div>
-              {lastResult ? (
-                <>
-                  <h2 className="mt-2 text-lg font-black text-white">{matchDateLabel(lastResult.match)}</h2>
-                  <p className="mt-1 text-sm text-(--muted)">{lastResult.match.location}</p>
-                  <p className="mt-4 flex flex-wrap items-baseline gap-x-2 text-4xl font-black sm:text-5xl">
-                    <span className={winner === "A" ? "text-(--red)" : "text-white/45"}>Rojo {lastResult.result.scoreA}</span>
-                    <span className="text-white/25">-</span>
-                    <span className={winner === "B" ? "text-(--gold)" : "text-white/45"}>{lastResult.result.scoreB} Amarillo</span>
-                  </p>
-                </>
-              ) : (
-                <p className="mt-2 text-sm text-(--muted)">Todavia no hay resultados cerrados.</p>
-              )}
-            </div>
-
-            {lastResult ? (
-              <div className="p-4">
-                <h3 className="text-sm font-black uppercase tracking-wide text-white">Jugadores que sumaron puntos</h3>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {scoringRows.map((row) => (
-                    <span key={row.id} className={`rounded-md border px-2.5 py-1.5 text-xs font-black ${rowTeamClasses(row.team)}`}>
-                      {playerNickname(row, data.players)} +{pointsForMatchRow(row, lastResult.result)} pts
-                    </span>
-                  ))}
-                  {scoringRows.length === 0 ? <span className="text-sm text-(--muted)">Sin jugadores con puntos registrados.</span> : null}
-                </div>
-                <Link href={`/matches/${lastResult.match.id}`} className="mt-4 inline-flex h-10 items-center justify-center rounded-md border border-(--border) bg-white/[0.06] px-3 text-sm font-bold text-white transition hover:bg-white/[0.12]">
-                  Ver partido
+        </div>
+        <div className="min-w-0 space-y-4">
+          <section className="panel p-5">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-(--gold)">Último resultado</h2>
+            {last ? <Link href={`/matches/${last.match.id}`} className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm hover:underline">
+              <span className="text-(--muted)">{last.date}</span>
+              <strong className={last.color === "red" ? "text-red-300" : last.color === "gold" ? "text-(--gold)" : "text-white"}>{last.label}</strong>
+              <span>Ver partido ›</span>
+            </Link> : <p className="mt-3 text-sm text-(--muted)">Sin resultados registrados.</p>}
+          </section>
+          <section className="panel px-5 pt-5 pb-2">
+            <h2 className="mb-2 flex flex-wrap items-baseline justify-between gap-2 text-lg font-bold">Top 5 <span className="text-sm font-normal text-(--muted)">Últimos {STANDINGS_WINDOW} partidos</span></h2>
+            <ol className="divide-y divide-(--border)">
+              {standings.map(({ player, points }, i) => <li key={player.id}>
+                <Link className={row} href={`/players/${player.id}`}>
+                  <span className="font-bold tabular-nums text-(--gold)">0{i + 1}</span>
+                  <span className="min-w-0 flex-1 break-words">{player.name}</span>
+                  <strong className="tabular-nums">{points} pts</strong>
                 </Link>
-              </div>
-            ) : null}
+              </li>)}
+            </ol>
+            {!standings.length && <p className="text-sm text-(--muted)">Sin jugadores registrados.</p>}
+            <Link className="inline-flex min-h-11 items-center text-sm font-semibold text-(--lime) hover:underline" href="/standings">Ver ranking →</Link>
           </section>
         </div>
       </div>
-    </>
+    </div>
   );
 }
