@@ -2,11 +2,12 @@ import { todayInSantiago } from "./sifup-date";
 import type { SifupData } from "./types";
 
 export function clubCashSnapshot(data: SifupData, cutoff: string) {
+  const matchMonths = new Map(data.matches.map(match => [match.id, match.date.slice(0, 7)]));
   const movements: { id: string; date: string | null; amount: number; source: string; month?: string; kind: "monthly" | "match" | "expense"; category?: string }[] = [];
   for (const payment of [...data.monthlyPayments, ...data.matchPlayers]) {
     if (payment.amountPaid <= 0) continue;
     const date = payment.paidDate ?? (payment.paidAt ? todayInSantiago(new Date(payment.paidAt)) : null);
-    const month = "monthKey" in payment ? payment.monthKey : data.matches.find(match => match.id === payment.matchId)?.date.slice(0, 7);
+    const month = "monthKey" in payment ? payment.monthKey : matchMonths.get(payment.matchId);
     movements.push({ id: payment.id, date, month, amount: payment.amountPaid, kind: "monthKey" in payment ? "monthly" : "match", source: "monthKey" in payment ? `Cuota ${payment.monthKey}` : `Galleta ${payment.matchId}` });
   }
   const unclassified = data.clubExpenses.filter(expense => expense.amount < 0);
@@ -24,8 +25,9 @@ export function clubCashSnapshot(data: SifupData, cutoff: string) {
   };
 }
 
-export function monthlyFunds(data: SifupData, month: string, cutoff: string) {
-  const cash = clubCashSnapshot(data, cutoff);
+export type ClubCash = ReturnType<typeof clubCashSnapshot>;
+
+export function monthlyFunds(cash: ClubCash, month: string) {
   const receipts = [...cash.dated, ...cash.undated].filter(item => item.amount > 0 && item.month === month);
   // ponytail: expenses have no attribution month; use payment month and disclose the limit in UI.
   // Upgrade to an explicit attribution_month column if non-court multi-month prepayments or reconciled opening balances are added.
@@ -36,8 +38,7 @@ export function monthlyFunds(data: SifupData, month: string, cutoff: string) {
     undatedReceived: receipts.filter(item => !item.date).reduce((sum, item) => sum + item.amount, 0) };
 }
 
-export function clubCashYear(data: SifupData, year: number, cutoff: string) {
-  const cash = clubCashSnapshot(data, cutoff);
+export function clubCashYear(cash: ClubCash, year: number) {
   let running = 0;
   return Array.from({ length: 12 }, (_, index) => {
     const key = `${year}-${String(index + 1).padStart(2, "0")}`;

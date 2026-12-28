@@ -1,5 +1,5 @@
 import { WIN_POINTS, DRAW_POINTS, LOSS_POINTS } from "@/lib/sifup-constants";
-import { calculateRoyalRecord, pointsForMatchRow } from "@/lib/standings";
+import { calculateRoyalRecord, formResult, pointsForMatchRow } from "@/lib/standings";
 import type { FormResult } from "@/lib/teams-image";
 import type { Match, MatchPlayer, SifupData } from "@/lib/types";
 
@@ -19,5 +19,5 @@ export function matchOutcome(match: Pick<Match, "id" | "matchFormat">, appearanc
   const points = match.matchFormat === "rey_de_la_cancha"
     ? calculateRoyalRecord([appearance], data.matchTeams).points
     : pointsForMatchRow(appearance, data.results.find((item) => item.matchId === match.id));
-  return points === WIN_POINTS ? "win" : points === DRAW_POINTS ? "draw" : points === LOSS_POINTS ? "loss" : "none";
+  return formResult(points);
 }

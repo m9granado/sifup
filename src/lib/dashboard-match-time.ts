@@ -24,9 +24,15 @@ export function santiagoMatchTime(match: { date: string; time: string }): number
 }
 
 export function upcomingDashboardMatch(matches: Match[], now: Date): Match | undefined {
-  return matches
-    .filter((match) => match.status !== "suspended" && match.status !== "played")
-    .map((match) => ({ match, time: santiagoMatchTime(match) }))
-    .filter(({ time }) => time >= now.getTime())
-    .sort((a, b) => a.time - b.time)[0]?.match;
+  let next: Match | undefined;
+  let earliest = Infinity;
+  for (const match of matches) {
+    if (match.status === "suspended" || match.status === "played") continue;
+    const time = santiagoMatchTime(match);
+    if (time >= now.getTime() && time < earliest) {
+      next = match;
+      earliest = time;
+    }
+  }
+  return next;
 }

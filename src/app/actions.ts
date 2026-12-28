@@ -68,12 +68,9 @@ export async function updateMatchAction(input: UpdateMatchInput) {
     delete safeInput.courtCost;
     delete safeInput.courtPrepaid;
     await updateMatch(safeInput, false);
-    revalidateSifupViews(input.matchId);
     return;
   }
-  const result = await updateMatch(input);
-  revalidateSifupViews(result.match.id);
-  return result;
+  return updateMatch(input);
 }
 
 export async function closeMatchRosterAction(matchId: string, expectedSnapshot: string, choice: RosterCloseChoice) {
@@ -155,7 +152,6 @@ export async function saveMonthlyPaymentAction(payment: MonthlyPayment) {
 export async function setMonthlyRosterAction(playerId: string, monthKey: string, monthly: boolean, cancelGalletas: boolean) {
   await requirePermission("payments");
   await setMonthlyRoster({ playerId, monthKey, monthly, cancelGalletas });
-  revalidateSifupViews();
 }
 
 export async function addClubExpenseAction(expense: ClubExpense) {

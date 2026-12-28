@@ -6,7 +6,7 @@ import { Clipboard, MessageCircle, Save, Shield, X } from "lucide-react";
 import { mergePlayersAction, setMonthlyRosterAction } from "@/app/actions";
 import { type Position } from "@/lib/types";
 import { comparePositions, handicapFor, playingRoles, rolesFor, teamHandicap, buildRankedTeamRows, lineupRole, standingForMatchRow, type PlayerStanding, type TeamAssignableRow } from "@/lib/standings";
-import { formatCurrency, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, planRosterChange, playerForMatchRow, upsertMonthlyPayment, type RosterChangePlan } from "@/lib/store";
+import { formatCurrency, monthLabel, monthlyPaymentFor, rosterPlanFor, playerForMatchRow, upsertMonthlyPayment, type RosterChangePlan } from "@/lib/store";
 import { MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_COLOR_LABEL, PAYMENT_STATUS_LABEL, TEAM_NAME } from "@/lib/sifup-constants";
 import type { MatchPlayer, MatchTeam, MatchTeamColor, PaymentStatus, Player, SifupData } from "@/lib/types";
 
@@ -35,13 +35,6 @@ export function whatsappHref(phone: string, text?: string) {
 }
 
 
-function rosterPlanFor(data: SifupData, player: Player, monthKey: string, monthly: boolean, cancelGalletas = true) {
-  const payment = data.monthlyPayments.find((item) => item.playerId === player.id && item.monthKey === monthKey);
-  // Al pasar a galleta solo se recalculan los partidos si el jugador estaba en el roster mensual de ese mes.
-  const playerRows = !monthly && !payment ? [] : data.matchPlayers.filter((row) => matchRowBelongsToPlayer(row, player, data.players));
-  return planRosterChange({ playerRows, matches: data.matches, monthKey, monthly, payment, cancelGalletas });
-}
-
 function applyRosterPlanLocally(data: SifupData, player: Player, monthKey: string, monthly: boolean, plan: RosterChangePlan): SifupData {
   const now = new Date().toISOString();
   const updates = new Map(plan.rowUpdates.map((update) => [update.id, update]));
@@ -64,7 +57,7 @@ export function changeRosterMembership(
   askCancel = true,
 ) {
   let cancelGalletas = true;
-  const preview = rosterPlanFor(data, player, monthKey, monthly);
+  const { plan: preview } = rosterPlanFor(data, player, monthKey, monthly);
   if (monthly && preview.unpaidGalletaCount > 0 && askCancel) {
     cancelGalletas = confirm(`${player.name} tiene ${preview.unpaidGalletaCount} galleta(s) sin pagar en ${monthLabel(monthKey)} (${formatCurrency(preview.unpaidGalletaAmount)}).
 
@@ -72,7 +65,7 @@ Aceptar: cancelarlas (las cubre la mensualidad).
 Cancelar: mantenerlas como deuda.`);
   }
   if (!monthly && preview.paidMonthlyAmount > 0 && !confirm(`${player.name} ya pago ${formatCurrency(preview.paidMonthlyAmount)} de mensualidad en ${monthLabel(monthKey)}. Al pasar a galleta ese registro se descarta. ¿Continuar?`)) return;
-  const plan = monthly && !cancelGalletas ? rosterPlanFor(data, player, monthKey, monthly, false) : preview;
+  const plan = cancelGalletas ? preview : { ...preview, rowUpdates: [] };
   setMonthlyRosterAction(player.id, monthKey, monthly, cancelGalletas)
     .then(() => commit(applyRosterPlanLocally(data, player, monthKey, monthly, plan)))
     .catch((err) => setError(err instanceof Error ? err.message : monthly ? "No se pudo agregar al roster de fijos." : "No se pudo quitar del roster de fijos."));

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
+const requireLib = createRequire(path.join(root, 'src/lib/repository.ts'));
 if (!process.env.PGLITE_MODULE) throw new Error('Set PGLITE_MODULE to scratch-installed PGlite.');
 const { PGlite } = require(process.env.PGLITE_MODULE);
 const ts = require('typescript');
@@ -28,15 +29,16 @@ function loadTs(relative, resolve) {
 const repo = loadTs('src/lib/repository.ts', (name) => {
   if (name === 'server-only') return {};
   if (name === './db') return { getSql: () => sql, hasDatabaseUrl: () => true };
-  return require(path.resolve(root, 'src/lib', name));
+  return requireLib(name);
 });
 const service = loadTs('src/lib/sifup-service.ts', (name) => {
   if (name === 'server-only') return {};
   if (name === 'next/cache') return { revalidatePath() {} };
   if (name === './repository') return repo;
-  return require(path.resolve(root, 'src/lib', name));
+  return requireLib(name);
 });
 const route = loadTs('src/app/mcp/route.ts', (name) => {
+  if (name === '@/lib/roster-order') return {};
   if (name === '@/lib/auth') return { authorizeMcp: req => req.headers.get('authorization') === 'Bearer offline-receipt-test-only' };
   if (name === '@/lib/sifup-service') return service;
   if (name === '@/lib/court-payment-service') return {};

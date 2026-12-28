@@ -5,8 +5,10 @@ import { getSifupData } from "./repository";
 import { projectSifupData } from "./sifup-projection";
 
 export async function getClientSifupData() {
-  const [user, data] = await Promise.all([getCurrentUser(), getSifupData()]);
-  return projectSifupData(data, { contacts: can(user, "players") || can(user, "matches"), notes: can(user, "matches"), finances: can(user, "payments") });
+  const user = await getCurrentUser();
+  const notes = can(user, "matches");
+  const access = { contacts: notes || can(user, "players"), notes, finances: can(user, "payments") };
+  return projectSifupData(await getSifupData(undefined, access), access);
 }
 
 export async function getPlayerPageProps(id: string) {

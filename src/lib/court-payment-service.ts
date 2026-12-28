@@ -9,8 +9,7 @@ export async function getMatchRecords(input: { dates: string[] }) {
 }
 
 export async function scheduleMatches(input: { entries: ScheduleEntry[]; dryRun?: boolean }) {
-  const preview = planSchedule(await getSifupData(), input.entries);
-  if (input.dryRun !== false) return { dryRun: true, plan: preview };
+  if (input.dryRun !== false) return { dryRun: true, plan: planSchedule(await getSifupData(), input.entries) };
   const plan = await applySchedule(input.entries);
   revalidateSifupViews(plan.map(row => row.match.id));
   const records = matchRecords(await getSifupData(), input.entries.map(row => row.date));
@@ -22,8 +21,7 @@ export async function scheduleMatches(input: { entries: ScheduleEntry[]; dryRun?
 }
 
 export async function registerCourtExpense(input: CourtExpenseInput & { dryRun?: boolean }) {
-  const preview = planCourtExpense(await getSifupData(), input);
-  if (input.dryRun !== false) return { dryRun: true, ...preview };
+  if (input.dryRun !== false) return { dryRun: true, ...planCourtExpense(await getSifupData(), input) };
   const plan = await applyCourtExpense(input);
   revalidateSifupViews();
   const saved = (await getSifupData()).clubExpenses.find(row => row.id === input.expenseId);
@@ -36,8 +34,7 @@ export async function getCourtFinances(input: { monthKey: string }) {
 }
 
 export async function linkCourtPayment(input: CourtPaymentInput & { dryRun?: boolean }) {
-  const preview = planCourtPayment(await getSifupData(), input);
-  if (input.dryRun !== false) return { dryRun: true, ...preview };
+  if (input.dryRun !== false) return { dryRun: true, ...planCourtPayment(await getSifupData(), input) };
   const plan = await applyCourtPayment(input);
   revalidateSifupViews([plan.source.id, plan.target.id]);
   // Read back the exact allocation before reporting a successful mutation.

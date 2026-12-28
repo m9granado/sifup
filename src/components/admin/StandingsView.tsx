@@ -8,12 +8,12 @@ import { Button, Modal, PlayerEditorForm, useSifupData, type InitialDataProps } 
 import { savePlayerAction } from "@/app/actions";
 import Image from "next/image";
 import { STANDINGS_WINDOW, TEAM_NAME } from "@/lib/sifup-constants";
-import { computePlayerStats, rankingMatches } from "@/lib/standings";
+import { buildStandings, rankingMatches } from "@/lib/standings";
 import { currentMonthKey, isPlayerMonthlyForMonth, nextMatch, syncSavedPlayer } from "@/lib/store";
 import { buildStandingsImage, downloadBlob, shareRanking, type FormResult } from "@/lib/teams-image";
 import type { PaymentPlan, Player } from "@/lib/types";
 
-import { Dot, outcomes, matchOutcome } from "./MatchForm";
+import { Dot, outcomes } from "./MatchForm";
 
 function RankingPreview({ blob, close }: { blob: Blob; close: () => void }) {
   const [url, setUrl] = useState("");
@@ -49,22 +49,19 @@ export function StandingsPage({ initialData }: InitialDataProps) {
   const upcoming = useMemo(() => nextMatch(data.matches), [data.matches]);
   const rows = useMemo(() => {
     const month = currentMonthKey();
-    return data.players.map((player) => {
-      const stats = computePlayerStats(player, data);
-      const form = matches.map((match) => matchOutcome(match, stats.appearances.find((row) => row.matchId === match.id), data));
+    return buildStandings(data, matches).map((player) => {
       const plan: PaymentPlan | undefined = data.clubFinance.id
         ? isPlayerMonthlyForMonth(player.id, month, data.players, data.monthlyPayments) ? "monthly" : "perMatch"
         : undefined;
-      return { ...stats, id: player.id, player: player.name, nickname: player.nickname, shortName: player.shortName,
-        isGoalkeeper: player.isGoalkeeper, plan, form, source: player };
-    }).sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.played - a.played);
+      return { ...player, player: player.name, plan, form: player.recentForm };
+    });
   }, [data, matches]);
   const detail = rows.find((row) => row.id === selected);
   const attendance = upcoming && detail && data.matchPlayers.find((mp) => mp.matchId === upcoming.id &&
     (mp.playerId ? mp.playerId === detail.id : mp.name.toLowerCase() === detail.player.toLowerCase()))?.attendanceStatus;
   const search = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const visible = rows.map((row, index) => ({ row, rank: index + 1 }))
-    .filter(({ row }) => search(`${row.player} ${row.nickname || ""}`).includes(search(query.trim())));
+  const term = search(query.trim());
+  const visible = rows.filter(row => search(`${row.player} ${row.nickname || ""}`).includes(term));
 
   async function handleShare() {
     setBusy(true);
@@ -120,9 +117,9 @@ export function StandingsPage({ initialData }: InitialDataProps) {
         <span>#</span><span>Jugador</span><span>Pts</span><span>PJ</span><span>G</span><span>E</span><span>P</span><span>Racha</span>
       </div>
       {!visible.length && <p role="status">{query ? "Sin coincidencias. Prueba con otro nombre." : "Todavía no hay jugadores."}</p>}
-      {visible.map(({ row, rank }) => (
+      {visible.map(row => (
         <button type="button" key={row.id} className="rank-row" onClick={() => setSelected(row.id)}>
-          <span className="text-sm text-(--muted)">{rank}</span>
+          <span className="text-sm text-(--muted)">{row.rank}</span>
           <span className="flex min-w-0 items-center gap-2">
             <span className="rank-initials shrink-0 rounded-lg bg-white/5 p-2 text-xs" aria-hidden>{(row.shortName || row.player).slice(0, 2).toUpperCase()}</span>
             <b className="min-w-0">{row.player}{row.isGoalkeeper && " 🧤"}</b>
@@ -160,7 +157,7 @@ export function StandingsPage({ initialData }: InitialDataProps) {
           })}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <Link href={`/players/${detail.id}`} className="text-(--lime)">Ver ficha →</Link>
-            {isAdmin && <Button variant="secondary" onClick={() => { setSelected(""); setEditingPlayer(detail.source); }}><Pencil size={14} /> Editar jugador</Button>}
+            {isAdmin && <Button variant="secondary" onClick={() => { setSelected(""); setEditingPlayer(data.players.find(player => player.id === detail.id) ?? null); }}><Pencil size={14} /> Editar jugador</Button>}
           </div>
         </Modal>
       )}

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Player, SifupData } from "./types";
-import { buildStandingsMap, handicapFor, calculatePlayerRecord, calculateRankingRecord, calculateRoyalRecord, pointsForMatchRow, rankingMatches } from "./standings";
+import { buildStandings, buildStandingsMap, handicapFor, calculatePlayerRecord, calculateRankingRecord, calculateRoyalRecord, pointsForMatchRow, rankingMatches } from "./standings";
+import { confirmedCountsByPlayer } from "./store";
 
 import { canonicalRule, privateAdjustment, roleRatings, balancePrivately, type TeamRule } from "./private-balance";
 
@@ -131,6 +132,34 @@ test("calculateRankingRecord scores 7x7 matches like standard two-team matches",
   assert.deepEqual(calculateRankingRecord([appearance], [match], [result], []), {
     played: 1, wins: 1, draws: 0, losses: 0, winRate: 100, points: 4, form: "1-0-0",
   });
+});
+
+test("ranking y convocatoria priorizan el ID, aceptan alias y conservan empates y ausencias", () => {
+  const data = {
+    players: ["Ana", "Leo", "Paz", "Max"].map(name => ({ id: "p-" + name, name, nickname: name + " Jr" })),
+    matches: [
+      { id: "m1", date: "2026-11-01", matchFormat: "7x7" },
+      { id: "m2", date: "2026-11-08", matchFormat: "rey_de_la_cancha" },
+    ],
+    matchPlayers: [
+      { matchId: "m1", playerId: "p-Ana", name: "Leo", attendanceStatus: "confirmed", team: "B" },
+      { matchId: "m1", name: "Paz", attendanceStatus: "out", team: "A" },
+      { matchId: "m2", playerId: "missing", name: "Ana Jr", attendanceStatus: "confirmed", team: "none", teamId: "red" },
+      { matchId: "m2", name: "Leo Jr", attendanceStatus: "confirmed", team: "none", teamId: "gold" },
+    ],
+    matchTeams: [{ id: "red", matchId: "m2", finalRank: 1 }, { id: "gold", matchId: "m2", finalRank: 2 }],
+    results: [{ matchId: "m1", winner: "A" }],
+  } as SifupData;
+  assert.deepEqual([...confirmedCountsByPlayer(data.matchPlayers, data.players)], [["p-Ana", 2], ["p-Leo", 1]]);
+  assert.deepEqual(buildStandings(data).map(p => [p.rank, p.name, p.points, p.recentForm]), [
+    [1, "Ana", 5, ["win", "loss"]], [2, "Leo", 1, ["loss", "none"]],
+    [3, "Paz", 0, ["none", "none"]], [4, "Max", 0, ["none", "none"]],
+  ]);
+  data.players[3].name = "P-Ana";
+  data.matchPlayers.unshift({ ...data.matchPlayers[0], team: "none" });
+  const ana = buildStandingsMap(data).get("p-Ana");
+  assert.equal(ana?.name, "Ana");
+  assert.deepEqual(ana?.recentForm, ["win", "loss"]);
 });
 
 test("handicap uses all prior results and last five appearances without changing ranking", () => {

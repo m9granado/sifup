@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { MonthlyFundsCard, MonthlyFundsDetails } from "./MonthlyFundsCard";
-import { monthlyFunds } from "@/lib/club-cash";
-import { useState, useTransition } from "react";
+import { clubCashSnapshot, monthlyFunds } from "@/lib/club-cash";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Clock, Plus } from "lucide-react";
 import { addClubExpenseAction, saveMonthlyPaymentAction, setMatchPlayerPaymentStatusAction } from "@/app/actions";
@@ -53,7 +53,9 @@ export function PaymentsSummary({ data, monthKey, canEdit }: { data: SifupData; 
   const [year,month] = monthKey.split("-").map(Number);
   const monthEnd = new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);
   const cutoff = monthEnd < today ? monthEnd : today;
-  const gastoTotal = monthlyFunds(data, monthKey, cutoff).disbursed;
+  const cash = useMemo(() => clubCashSnapshot(data, cutoff), [data, cutoff]);
+  const funds = useMemo(() => monthlyFunds(cash, monthKey), [cash, monthKey]);
+  const gastoTotal = funds.disbursed;
 
   const galletaRows = data.matchPlayers.filter(
     (row) =>
@@ -162,7 +164,7 @@ export function PaymentsSummary({ data, monthKey, canEdit }: { data: SifupData; 
 
       {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
 
-      <MonthlyFundsCard data={data} monthKey={monthKey} cutoff={cutoff} />
+      <MonthlyFundsCard data={data} monthKey={monthKey} cutoff={cutoff} funds={funds} />
       <div className="mb-4">
         <Stat label="Por cobrar para el mes · no incluido en fondos" value={formatCurrency(pendientesDePago)} tone="gold" icon={<Clock size={18} />} />
         <p className="mt-2 text-xs text-(--muted)">Cuotas pendientes: {formatCurrency(cuotaPending)} · Galletas pendientes: {formatCurrency(galletaPending)} (pueden corresponder a fechas futuras).</p>
@@ -355,7 +357,7 @@ export function PaymentsSummary({ data, monthKey, canEdit }: { data: SifupData; 
         </Card>
       </div>
 
-      <MonthlyFundsDetails data={data} monthKey={monthKey} cutoff={cutoff} />
+      <MonthlyFundsDetails cash={cash} monthKey={monthKey} disbursed={gastoTotal} />
 
       {showExpenseForm ? (
         <Modal title="Agregar gasto" onClose={() => setShowExpenseForm(false)}>

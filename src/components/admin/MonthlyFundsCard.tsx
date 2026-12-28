@@ -1,12 +1,10 @@
-import { clubCashSnapshot, monthlyFunds } from "@/lib/club-cash";
+import type { ClubCash, monthlyFunds } from "@/lib/club-cash";
 import { courtFinanceSummary } from "@/lib/court-payments";
 import { formatCurrency, monthLabel } from "@/lib/store";
 import type { SifupData } from "@/lib/types";
 import { ClubCashCard } from "./ClubCashCard";
 
-export function MonthlyFundsCard({ data, monthKey, cutoff }: { data: SifupData; monthKey: string; cutoff: string }) {
-  const funds = monthlyFunds(data, monthKey, cutoff);
-
+export function MonthlyFundsCard({ data, monthKey, cutoff, funds }: { data: SifupData; monthKey: string; cutoff: string; funds: ReturnType<typeof monthlyFunds> }) {
   const month = monthLabel(monthKey).split(" de ")[0];
   const coverage = courtFinanceSummary(data, monthKey).matches.filter(row => row.payment?.paidDate && row.payment.paidDate <= cutoff && row.allocatedAmount > 0);
   return <>
@@ -40,17 +38,16 @@ export function MonthlyFundsCard({ data, monthKey, cutoff }: { data: SifupData; 
   </>;
 }
 
-export function MonthlyFundsDetails({ data, monthKey, cutoff }: { data: SifupData; monthKey: string; cutoff: string }) {
-  const funds = monthlyFunds(data, monthKey, cutoff);
-  const period = clubCashSnapshot(data, cutoff).dated.filter(item => item.date?.startsWith(monthKey));
+export function MonthlyFundsDetails({ cash, monthKey, disbursed }: { cash: ClubCash; monthKey: string; disbursed: number }) {
+  const period = cash.dated.filter(item => item.date?.startsWith(monthKey));
   return <>
     <details className="mb-3 mt-4 rounded-lg border border-(--border) px-4 text-sm">
       <summary className="cursor-pointer py-3 font-bold text-white">Flujo por fecha de cobro/pago</summary>
-      <p className="pb-3 text-(--muted)">Solo movimientos fechados en {monthLabel(monthKey)}, hasta {cutoff}: recibido {formatCurrency(period.filter(item => item.amount > 0).reduce((sum, item) => sum + item.amount, 0))} · desembolsado {formatCurrency(funds.disbursed)}. Los anticipos recibidos en otro mes figuran en ese mes de recepción, no aquí.</p>
+      <p className="pb-3 text-(--muted)">Solo movimientos fechados en {monthLabel(monthKey)}, hasta {cash.cutoff}: recibido {formatCurrency(period.filter(item => item.amount > 0).reduce((sum, item) => sum + item.amount, 0))} · desembolsado {formatCurrency(disbursed)}. Los anticipos recibidos en otro mes figuran en ese mes de recepción, no aquí.</p>
     </details>
     <details className="mb-4 rounded-lg border border-(--border) px-4 text-sm">
       <summary className="cursor-pointer py-3 font-bold text-white">Subtotal global no conciliado · independiente del mes</summary>
-      <ClubCashCard data={data} cutoff={cutoff} />
+      <ClubCashCard cash={cash} />
     </details>
   </>;
 }

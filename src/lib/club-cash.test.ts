@@ -18,7 +18,7 @@ test("cash uses receipt/expense dates, excludes promises/credit and keeps unknow
   assert.equal(cash.undatedReceived,20000);
   assert.equal(cash.unclassified.length,1);
   assert.equal(cash.reconciled,false);
-  const year = clubCashYear(data,2026,"2026-10-29");
+  const year = clubCashYear(cash, 2026);
   assert.equal(year[8].gastosCancha,35000);
   assert.equal(year[8].mensual,0); // Legacy receipt has no verified date.
   assert.equal(year[9].mensual,20000); // November fee actually received in October.
@@ -60,25 +60,28 @@ test("monthly funds count advances by fee/match month without moving receipts or
     ], courtPayments: [{sourceMatchId: "oct", targetMatchId: "nov", expenseId: "prepaid", amount: 35000}],
   } as unknown as SifupData;
   const before = structuredClone(data);
-  const advance = monthlyFunds(data, "2026-11", "2026-10-29");
+  const octoberCash = clubCashSnapshot(data, "2026-10-29");
+  const advance = monthlyFunds(octoberCash, "2026-11");
   assert.equal(advance.received, 32000);
   assert.equal(advance.disbursed, 0);
   assert.equal(advance.balance, 32000);
   assert.equal(advance.undatedReceived, 7000);
   assert.equal(advance.receipts.find(item => item.id === "guest")?.date, "2026-10-28");
-  assert.equal(monthlyFunds(data, "2026-10", "2026-10-29").received, 0);
-  const november = monthlyFunds(data, "2026-11", "2026-11-30");
+  assert.equal(monthlyFunds(octoberCash, "2026-10").received, 0);
+  const novemberCash = clubCashSnapshot(data, "2026-11-30");
+  const november = monthlyFunds(novemberCash, "2026-11");
   assert.equal(november.received, 37000);
   assert.equal(november.disbursed, 2000);
   assert.equal(november.balance, 35000);
-  assert.equal(monthlyFunds(data, "2026-10", "2026-11-30").received, 9000);
-  assert.equal(clubCashYear(data, 2026, "2026-11-30")[9].mensual, 20000);
+  assert.equal(monthlyFunds(novemberCash, "2026-10").received, 9000);
+  assert.equal(clubCashYear(novemberCash, 2026)[9].mensual, 20000);
   const changed = structuredClone(data);
   changed.courtPayments = [];
   changed.matches[0].courtPrepaid = false;
-  assert.deepEqual(monthlyFunds(changed, "2026-11", "2026-11-30"), november);
-  assert.equal(monthlyFunds(data, "2026-12", "2026-12-31").balance, 0);
-  assert.equal(Object.is(monthlyFunds(data, "2026-12", "2026-12-31").disbursed, -0), false);
+  assert.deepEqual(monthlyFunds(clubCashSnapshot(changed, "2026-11-30"), "2026-11"), november);
+  const december = monthlyFunds(clubCashSnapshot(data, "2026-12-31"), "2026-12");
+  assert.equal(december.balance, 0);
+  assert.equal(Object.is(december.disbursed, -0), false);
   assert.deepEqual(data, before); // Receipt dates, amounts, statuses and all business rows stay intact.
 });
 

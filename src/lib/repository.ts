@@ -181,7 +181,10 @@ const mapPlayer = (row: PlayerRow) => ({
       updatedAt: iso(row.updated_at),
     });
 
-export async function getSifupData(client?: ReturnType<typeof getSql> | TransactionSql): Promise<SifupData> {
+export async function getSifupData(
+  client?: ReturnType<typeof getSql> | TransactionSql,
+  access = { finances: true, notes: true },
+): Promise<SifupData> {
   if (!hasDatabaseUrl()) return seedData;
 
   const sql = client ?? getSql();
@@ -192,10 +195,11 @@ export async function getSifupData(client?: ReturnType<typeof getSql> | Transact
     sql<MatchResultRow[]>`select * from match_results`,
     sql<MatchTeamRow[]>`select * from match_teams order by match_id desc, seq asc`,
     sql<MatchGameRow[]>`select * from match_games order by match_id desc, seq asc`,
-    sql<MonthlyPaymentRow[]>`select * from monthly_payments order by month_key desc, player_id asc`,
-    sql<ClubFinanceRow[]>`select * from club_finances order by created_at asc limit 1`,
-    sql<ClubExpenseRow[]>`select * from club_expenses order by expense_date desc, created_at desc`,
-    sql<Array<{ source_match_id: string; target_match_id: string; expense_id: string; amount: number }>>`select * from court_payments order by source_match_id`,
+    // Match managers need monthly membership for roster priority, even without payment access.
+    access.finances || access.notes ? sql<MonthlyPaymentRow[]>`select * from monthly_payments order by month_key desc, player_id asc` : [],
+    access.finances ? sql<ClubFinanceRow[]>`select * from club_finances order by created_at asc limit 1` : [],
+    access.finances ? sql<ClubExpenseRow[]>`select * from club_expenses order by expense_date desc, created_at desc` : [],
+    access.finances ? sql<Array<{ source_match_id: string; target_match_id: string; expense_id: string; amount: number }>>`select * from court_payments order by source_match_id` : [],
   ]);
 
   return {

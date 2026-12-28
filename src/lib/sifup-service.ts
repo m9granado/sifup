@@ -5,7 +5,7 @@ import { COURT_COST, DEFAULT_MATCH_FORMAT, MONTHLY_AMOUNT, PER_MATCH_AMOUNT, PUB
 import { currentMonthKey, isValidIsoDate, isValidMonthKey, monthKey, weekLabel } from "./sifup-date";
 import { cleanPlayerName, parseWhatsAppList } from "./parser";
 import { readBalanceRules, applyRosterChange as dbApplyRosterChange, correctPaymentReceipt, getSifupData, saveMatch, saveMatchPlayers, saveMatchWithPlayers, saveMonthlyPayment, savePlayer, mergePlayers as dbMergePlayers } from "./repository";
-import { isPlayerMonthlyForMonth, newId, newMatchId, newPlayerId, nextMatch, normalizeName, planRosterChange, playerMonthlyContext, sortByWhatsappOrder, summarizeMatch } from "./store";
+import { isPlayerMonthlyForMonth, newId, newMatchId, newPlayerId, nextMatch, normalizeName, playerMonthlyContext, rosterPlanFor, sortByWhatsappOrder, summarizeMatch, type RosterChangePlan } from "./store";
 import { finalResultMessage, matchSummaryMessage, pendingPaymentsMessage, standingsMessage, teamsMessage } from "./whatsapp";
 import { buildRankedTeamRows, buildStandings, buildStandingsMap, calculateRankingRecord } from "./standings";
 import { mergedReceipt, parsePaymentReceipt } from "./payment-receipt";
@@ -504,9 +504,7 @@ export async function setMonthlyRoster(input: SetMonthlyRosterInput) {
 
   const targetMonth = input.monthKey ?? currentMonthKey();
   assertValidMonthKey(targetMonth);
-  const existing = data.monthlyPayments.find((item) => item.playerId === player.id && item.monthKey === targetMonth);
-  const playerRows = data.matchPlayers.filter((row) => row.playerId === player.id || findKnownPlayer(data.players, row.name)?.id === player.id);
-  const plan = planRosterChange({ playerRows, matches: data.matches, monthKey: targetMonth, monthly: input.monthly, payment: existing, cancelGalletas: input.cancelGalletas ?? false });
+  const { payment: existing, plan } = rosterPlanFor(data, player, targetMonth, input.monthly, input.cancelGalletas ?? false);
 
   if (input.monthly) {
     const now = new Date().toISOString();
@@ -539,7 +537,7 @@ export async function setMonthlyRoster(input: SetMonthlyRosterInput) {
   return { status: "removed", player: player.name, monthKey: targetMonth, ...rosterWarnings(plan, false), note: `${player.name} pasa a galleta en ${targetMonth}.` };
 }
 
-function rosterWarnings(plan: ReturnType<typeof planRosterChange>, toMonthly: boolean) {
+function rosterWarnings(plan: RosterChangePlan, toMonthly: boolean) {
   return toMonthly
     ? { unpaidGalletaCount: plan.unpaidGalletaCount, unpaidGalletaAmount: plan.unpaidGalletaAmount, galletasCancelled: plan.rowUpdates.length, paidGalletaAmount: plan.paidGalletaAmount }
     : { repricedToGalleta: plan.repricedCount, discardedPaidMonthlyAmount: plan.paidMonthlyAmount };
@@ -930,7 +928,7 @@ export function revalidateSifupViews(matchIds?: string | string[]) {
   revalidatePath("/players");
   revalidatePath("/standings");
   const ids = typeof matchIds === "string" ? [matchIds] : matchIds ?? [];
-  for (const matchId of ids) {
+  for (const matchId of new Set(ids)) {
     revalidatePath(`/matches/${matchId}`);
     revalidatePath(`/matches/${matchId}/teams`);
   }

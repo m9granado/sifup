@@ -1,5 +1,6 @@
 import { DRAW_POINTS, LOSS_POINTS, STANDINGS_WINDOW, WIN_POINTS } from "./sifup-constants";
-import { matchRowBelongsToPlayer, playerForMatchRow, whatsappOrderFor } from "./store";
+import { playerForMatchRow, whatsappOrderFor } from "./store";
+import type { FormResult } from "./teams-image";
 import type { Match, MatchPlayer, MatchResult, MatchTeam, Player, SifupData, Team } from "./types";
 
 import { positions, type Position } from "./types";
@@ -45,6 +46,7 @@ export function teamHandicap(rows: MatchPlayer[], players: Player[], standings: 
 }
 
 export type PlayerStanding = PlayerRecord & {
+  recentForm: FormResult[];
   performance?: Performance;
   career?: { since: string; wins: number; draws: number; losses: number };
   id: string;
@@ -100,119 +102,84 @@ export function rankingMatches(matches: (Pick<Match, "id" | "date" | "time" | "w
     .slice(0, limit);
 }
 
-export function calculateRankingRecord(appearances: MatchPlayer[], matches: Match[], results: MatchResult[], teams: MatchTeam[]) {
-  const rankingMatchIds = new Set(rankingMatches(matches, results, teams).map((match) => match.id));
-  const eligible = appearances.filter((row) => rankingMatchIds.has(row.matchId));
-  const formatByMatchId = new Map(matches.map((match) => [match.id, match.matchFormat]));
-  const classicAppearances = eligible.filter((row) => formatByMatchId.get(row.matchId) !== "rey_de_la_cancha");
-  const royalAppearances = eligible.filter((row) => formatByMatchId.get(row.matchId) === "rey_de_la_cancha");
-  return combinePlayerRecords(
-    calculatePlayerRecord(classicAppearances, results),
-    calculateRoyalRecord(royalAppearances, teams),
-  );
-}
-
 export function pointsForMatchRow(row: ScoredAppearance, result?: MatchOutcome) {
   if (!result || row.team === "none") return 0;
   if (result.winner === "draw") return DRAW_POINTS;
   return result.winner === row.team ? WIN_POINTS : LOSS_POINTS;
 }
 
-export function calculatePlayerRecord(appearances: ScoredAppearance[], results: MatchOutcome[]): PlayerRecord {
-  const resultsByMatch = new Map(results.map((result) => [result.matchId, result]));
+// En Rey de la Cancha solo el campeón gana. Los otros equipos suman una derrota.
+function royalPoints(rank?: RoyalTeam["finalRank"]) {
+  return !rank ? 0 : rank === 1 ? WIN_POINTS : LOSS_POINTS;
+}
+
+export function formResult(points: number): FormResult {
+  return points === WIN_POINTS ? "win" : points === DRAW_POINTS ? "draw" : points === LOSS_POINTS ? "loss" : "none";
+}
+
+function recordFromScores(scores: number[]): PlayerRecord {
   let wins = 0;
   let draws = 0;
   let losses = 0;
-  let points = 0;
-  let played = 0;
-
-  appearances.forEach((row) => {
-    const result = resultsByMatch.get(row.matchId);
-    if (!result || row.team === "none") return;
-    played += 1;
-
-    if (result.winner === "draw") draws += 1;
-    else if (result.winner === row.team) wins += 1;
-    else losses += 1;
-
-    points += pointsForMatchRow(row, result);
-  });
-
+  for (const points of scores) {
+    if (points === WIN_POINTS) wins++;
+    else if (points === DRAW_POINTS) draws++;
+    else if (points === LOSS_POINTS) losses++;
+  }
+  const played = wins + draws + losses;
   return {
-    played,
-    wins,
-    draws,
-    losses,
+    played, wins, draws, losses,
     winRate: played ? Math.round((wins / played) * 100) : 0,
-    points,
-    form: played ? `${wins}-${draws}-${losses}` : "0-0-0",
+    points: wins * WIN_POINTS + draws * DRAW_POINTS + losses * LOSS_POINTS,
+    form: `${wins}-${draws}-${losses}`,
   };
 }
 
-/**
- * Puntaje de Rey de la Cancha: el equipo campeon de la noche (finalRank 1) suma
- * WIN_POINTS por jugador, los otros dos equipos (finalRank 2 o 3) suman LOSS_POINTS
- * cada uno -- misma escala que la regla semanal clasica, sin distincion de puntos
- * entre 2do y 3er lugar. Noches sin cerrar (finalRank aun no definido) no suman.
- */
+export function calculatePlayerRecord(appearances: ScoredAppearance[], results: MatchOutcome[]): PlayerRecord {
+  const byMatch = new Map(results.map(result => [result.matchId, result]));
+  return recordFromScores(appearances.map(row => pointsForMatchRow(row, byMatch.get(row.matchId))));
+}
+
 export function calculateRoyalRecord(appearances: RoyalAppearance[], teams: RoyalTeam[]): PlayerRecord {
-  const teamsById = new Map(teams.map((team) => [team.id, team]));
-  let wins = 0;
-  let losses = 0;
-  let points = 0;
-  let played = 0;
+  const ranks = new Map(teams.map(team => [team.id, team.finalRank]));
+  return recordFromScores(appearances.map(row => royalPoints(row.teamId ? ranks.get(row.teamId) : undefined)));
+}
 
-  appearances.forEach((row) => {
-    if (!row.teamId) return;
-    const team = teamsById.get(row.teamId);
-    if (!team || !team.finalRank) return;
-    played += 1;
+type StandingsData = Pick<SifupData, "players" | "matchPlayers" | "matches" | "results" | "matchTeams">;
 
-    if (team.finalRank === 1) {
-      wins += 1;
-      points += WIN_POINTS;
-    } else {
-      losses += 1;
-      points += LOSS_POINTS;
-    }
-  });
-
-  return {
-    played,
-    wins,
-    draws: 0,
-    losses,
-    winRate: played ? Math.round((wins / played) * 100) : 0,
-    points,
-    form: played ? `${wins}-0-${losses}` : "0-0-0",
+function scoreForMatches(matches: ReturnType<typeof rankingMatches>, results: MatchResult[], teams: MatchTeam[]) {
+  const formats = new Map(matches.map(match => [match.id, match.matchFormat]));
+  const byMatch = new Map(results.map(result => [result.matchId, result]));
+  const ranks = new Map(teams.map(team => [team.id, team.finalRank]));
+  return (row: MatchPlayer) => {
+    if (!formats.has(row.matchId)) return 0;
+    return formats.get(row.matchId) === "rey_de_la_cancha"
+      ? royalPoints(row.teamId ? ranks.get(row.teamId) : undefined)
+      : pointsForMatchRow(row, byMatch.get(row.matchId));
   };
 }
 
-export function combinePlayerRecords(a: PlayerRecord, b: PlayerRecord): PlayerRecord {
-  const played = a.played + b.played;
-  const wins = a.wins + b.wins;
-  const draws = a.draws + b.draws;
-  const losses = a.losses + b.losses;
-  const points = a.points + b.points;
-  const decided = wins + draws + losses;
-  return {
-    played,
-    wins,
-    draws,
-    losses,
-    winRate: played ? Math.round((wins / played) * 100) : 0,
-    points,
-    form: decided ? `${wins}-${draws}-${losses}` : "0-0-0",
-  };
+export function calculateRankingRecord(appearances: MatchPlayer[], matches: Match[], results: MatchResult[], teams: MatchTeam[]) {
+  const score = scoreForMatches(rankingMatches(matches, results, teams), results, teams);
+  return recordFromScores(appearances.map(score));
 }
 
-export function buildStandings(data: Pick<SifupData, "players" | "matchPlayers" | "matches" | "results" | "matchTeams">): PlayerStanding[] {
+export function buildStandings(data: StandingsData, matches = rankingMatches(data.matches, data.results, data.matchTeams)): PlayerStanding[] {
+  const score = scoreForMatches(matches, data.results, data.matchTeams);
+  const byPlayer = new Map<string, { matchId: string; points: number }[]>();
+  const matchIds = new Set(matches.map(match => match.id));
+  for (const row of data.matchPlayers) {
+    if (row.attendanceStatus !== "confirmed" || !matchIds.has(row.matchId)) continue;
+    const player = playerForMatchRow(row, data.players);
+    if (!player) continue;
+    const rows = byPlayer.get(player.id) ?? [];
+    rows.push({ matchId: row.matchId, points: score(row) });
+    byPlayer.set(player.id, rows);
+  }
+
   return data.players
     .map((player) => {
-      const appearances = data.matchPlayers.filter(
-        (row) => matchRowBelongsToPlayer(row, player, data.players) && row.attendanceStatus === "confirmed",
-      );
-      const record = calculateRankingRecord(appearances, data.matches, data.results, data.matchTeams);
+      const rows = byPlayer.get(player.id) ?? [];
       return {
         id: player.id,
         name: player.name,
@@ -220,7 +187,8 @@ export function buildStandings(data: Pick<SifupData, "players" | "matchPlayers" 
         plan: player.paymentPlan,
         shortName: player.shortName || "",
         isGoalkeeper: player.isGoalkeeper,
-        ...record,
+        ...recordFromScores(rows.map(row => row.points)),
+        recentForm: matches.map(match => formResult(rows.find(row => row.matchId === match.id && row.points > 0)?.points ?? 0)),
       };
     })
     .sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.played - a.played)
@@ -228,16 +196,17 @@ export function buildStandings(data: Pick<SifupData, "players" | "matchPlayers" 
 }
 
 export function standingsLookup(standings: PlayerStanding[]): Map<string, PlayerStanding> {
-  return new Map(standings.flatMap((row) => [[row.id, row], [row.name.toLowerCase(), row]] as const));
+  const lookup = new Map(standings.map(row => [row.name.toLowerCase(), row]));
+  for (const row of standings) lookup.set(row.id, row);
+  return lookup;
 }
 
-export function buildStandingsMap(data: Pick<SifupData, "players" | "matchPlayers" | "matches" | "results" | "matchTeams">, before?: Pick<Match, "date" | "time">): Map<string, PlayerStanding> {
-  const standings = standingsLookup(buildStandings(data));
-  const matches = data.matches.filter(m => !before?.date || `${m.date} ${m.time}` < `${before.date} ${before.time}`);
-  const completed = rankingMatches(matches, data.results, data.matchTeams, Infinity);
+export function buildStandingsMap(data: StandingsData, before?: Pick<Match, "date" | "time">): Map<string, PlayerStanding> {
+  const ranked = rankingMatches(data.matches, data.results, data.matchTeams, Infinity);
+  const standings = standingsLookup(buildStandings(data, ranked.slice(0, STANDINGS_WINDOW)));
+  const completed = ranked.filter(m => !before?.date || `${m.date} ${m.time}` < `${before.date} ${before.time}`);
   const order = new Map(completed.map((match, index) => [match.id, index]));
-  const results = new Map(data.results.map(result => [result.matchId, result]));
-  const ranks = new Map(data.matchTeams.map(team => [team.id, team.finalRank]));
+  const score = scoreForMatches(completed, data.results, data.matchTeams);
   const scores = new Map<string, number[]>();
   const appearances = data.matchPlayers.filter(row => row.attendanceStatus === "confirmed" && order.has(row.matchId))
     .sort((a, b) => order.get(a.matchId)! - order.get(b.matchId)!);
@@ -245,12 +214,7 @@ export function buildStandingsMap(data: Pick<SifupData, "players" | "matchPlayer
     const match = completed[order.get(row.matchId)!];
     const player = playerForMatchRow(row, data.players);
     if (!player) continue;
-    let points = pointsForMatchRow(row, results.get(row.matchId));
-    if (match.matchFormat === "rey_de_la_cancha") {
-      const rank = row.teamId && ranks.get(row.teamId);
-      if (!rank) continue;
-      points = rank === 1 ? WIN_POINTS : LOSS_POINTS;
-    }
+    const points = score(row);
     if (!points) continue;
     const standing = standings.get(player.id);
     if (standing) {
@@ -410,20 +374,6 @@ export function applyBalancedTeams<T extends TeamAssignableRow>(
   }));
 }
 
-
-export function computePlayerStats(player: Player, data: SifupData) {
-  const appearances = data.matchPlayers.filter((row) => matchRowBelongsToPlayer(row, player, data.players) && row.attendanceStatus === "confirmed");
-  const record = calculateRankingRecord(appearances, data.matches, data.results, data.matchTeams);
-  const matchDebt = appearances.reduce((sum, row) => sum + Math.max(row.amountDue - row.amountPaid, 0), 0);
-  const monthlyDebt = data.monthlyPayments.filter((payment) => payment.playerId === player.id).reduce((sum, payment) => sum + Math.max(payment.expectedAmount - payment.amountPaid, 0), 0);
-  return {
-    appearances,
-    ...record,
-    matchDebt,
-    monthlyDebt,
-    pendingDebt: matchDebt + monthlyDebt,
-  };
-}
 
 export type RoyalAssignableRow = Pick<MatchPlayer, "attendanceStatus" | "name" | "playerId" | "whatsappOrder" | "team" | "teamId">;
 

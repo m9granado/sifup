@@ -4,7 +4,7 @@ import { getClientSifupData } from "@/lib/client-sifup-data";
 import { hasPermission } from "@/lib/auth";
 import { santiagoMatchTime, upcomingDashboardMatch } from "@/lib/dashboard-match-time";
 import { STANDINGS_WINDOW, TEAM_NAME, squadTargetFor } from "@/lib/sifup-constants";
-import { computePlayerStats } from "@/lib/standings";
+import { buildStandings } from "@/lib/standings";
 import { formatCurrency, summarizeMatch } from "@/lib/store";
 
 const dateLabel = new Intl.DateTimeFormat("es-CL", { day: "numeric", month: "long", timeZone: "America/Santiago" });
@@ -34,8 +34,7 @@ export default async function Page() {
       color: winner === "A" ? "red" : winner === "B" ? "gold" : "" }];
   })[0];
   const pending = canViewPayments && last ? data.matchPlayers.filter(item => item.matchId === last.match.id && item.attendanceStatus !== "out" && item.amountDue > item.amountPaid) : [];
-  const standings = data.players.map(player => ({ player, ...computePlayerStats(player, data) }))
-    .sort((a, b) => b.points - a.points || b.winRate - a.winRate || b.played - a.played).slice(0, 5);
+  const standings = buildStandings(data).slice(0, 5);
 
   return (
     <div className="mx-auto max-w-5xl text-white">
@@ -68,11 +67,11 @@ export default async function Page() {
           <section className="panel px-5 pt-5 pb-2">
             <h2 className="mb-2 flex flex-wrap items-baseline justify-between gap-2 text-lg font-bold">Top 5 <span className="text-sm font-normal text-(--muted)">Últimos {STANDINGS_WINDOW} partidos</span></h2>
             <ol className="divide-y divide-(--border)">
-              {standings.map(({ player, points }, i) => <li key={player.id}>
+              {standings.map(player => <li key={player.id}>
                 <Link className={row} href={`/players/${player.id}`}>
-                  <span className="font-bold tabular-nums text-(--gold)">0{i + 1}</span>
+                  <span className="font-bold tabular-nums text-(--gold)">0{player.rank}</span>
                   <span className="min-w-0 flex-1 break-words">{player.name}</span>
-                  <strong className="tabular-nums">{points} pts</strong>
+                  <strong className="tabular-nums">{player.points} pts</strong>
                 </Link>
               </li>)}
             </ol>

@@ -11,7 +11,7 @@ import type { PlayerLogin } from "@/lib/auth";
 import { Dot, matchOutcome, outcomes } from "./MatchForm";
 import { TEAM_NAME, STANDINGS_WINDOW } from "@/lib/sifup-constants";
 import { todayInSantiago } from "@/lib/sifup-date";
-import { roleLabel, playingRoles, rolesFor, buildStandingsMap, computePlayerStats, rankingMatches } from "@/lib/standings";
+import { roleLabel, playingRoles, rolesFor, buildStandingsMap, rankingMatches } from "@/lib/standings";
 import { currentMonthKey, formatCurrency, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, monthLabel, monthlyPaymentFor, newPlayerId, playerForMatchRow, upsertMonthlyPayment, upsertPlayer } from "@/lib/store";
 import type { Match, MatchPlayer, MonthlyPayment, Player } from "@/lib/types";
 
@@ -348,17 +348,22 @@ export function PlayerDetailPage({
   const [explain, setExplain] = useState(false);
   const [manage, setManage] = useState("");
   const player = data.players.find((item) => item.id === id);
-  if (!player) return <PageTitle title="Jugador no encontrado" description="No existe en la base de datos." />;
+  const standing = useMemo(() => buildStandingsMap(data).get(id), [data, id]);
+  const completed = useMemo(() => rankingMatches(data.matches, data.results, data.matchTeams, Infinity), [data]);
+  const { history, appearances } = useMemo(() => {
+    const first = new Map<string, MatchPlayer>();
+    const appearances = new Map<string, MatchPlayer>();
+    for (const row of data.matchPlayers) {
+      if (!player || !matchRowBelongsToPlayer(row, player, data.players)) continue;
+      if (!first.has(row.matchId)) first.set(row.matchId, row);
+      if (row.attendanceStatus === "confirmed") appearances.set(row.matchId, row);
+    }
+    return { history: data.matches.map(match => ({ match, row: first.get(match.id) })), appearances };
+  }, [data, player]);
+  if (!player || !standing) return <PageTitle title="Jugador no encontrado" description="No existe en la base de datos." />;
 
-  const stats = computePlayerStats(player, data);
-  const standings = buildStandingsMap(data);
-  const standing = standings.get(player.id) ?? standings.get(player.name.toLowerCase());
-  const career = standing?.career;
+  const career = standing.career;
   const whatsapp = isAdmin ? whatsappHref(player.phone) : null;
-  const history = data.matches.map((match) => ({
-    match,
-    row: data.matchPlayers.find((row) => row.matchId === match.id && matchRowBelongsToPlayer(row, player, data.players)),
-  }));
   const editHref = `/players/${player.id}/edit`;
   const today = todayInSantiago();
   const monthSummaries = buildPlayerMonthSummaries(player, history, data.players, data.monthlyPayments, today);
@@ -401,10 +406,8 @@ export function PlayerDetailPage({
   const nextFee = [...monthSummaries].reverse().find((m) => m.isFutureMonth && m.isMonthly && !m.paid);
   const selected = canPayments && finance ? monthSummaries.find((m) => m.monthKey === manage) : undefined;
   const tabs = ["Partidos", ...(finance ? ["Pagos"] : []), ...(canManageLogins ? ["Cuenta"] : [])];
-  const completed = rankingMatches(data.matches, data.results, data.matchTeams, Infinity);
   const finished = new Set(completed.map((m) => m.id));
   const recent = completed.slice(0, STANDINGS_WINDOW);
-  const appearances = new Map(stats.appearances.map((row) => [row.matchId, row]));
   const upcoming = history.filter(({ match }) => match.date >= today && !finished.has(match.id) && match.status !== "suspended" && match.status !== "played")
     .sort((a, b) => (a.match.date + a.match.time).localeCompare(b.match.date + b.match.time));
   const games = history.filter(({ match }) => !upcoming.some((item) => item.match.id === match.id))
@@ -439,14 +442,14 @@ export function PlayerDetailPage({
             <Link className="flex items-center text-sm text-(--lime)" href="/standings">Ranking <ChevronRight size={16} /></Link>
           </div>
           <div className="grid grid-cols-3 gap-2 text-xs text-(--muted) min-[440px]:grid-cols-[1fr_1fr_1fr_auto] sm:text-sm">
-            <div>Ranking<strong className="block text-2xl text-(--gold) sm:text-3xl">{standing ? `#${standing.rank}` : "—"}</strong></div>
-            <div>Puntos<strong className="block text-2xl text-white sm:text-3xl">{stats.points}</strong></div>
-            <div>Jugados<strong className="block text-2xl text-white sm:text-3xl">{stats.played}</strong></div>
+            <div>Ranking<strong className="block text-2xl text-(--gold) sm:text-3xl">#{standing.rank}</strong></div>
+            <div>Puntos<strong className="block text-2xl text-white sm:text-3xl">{standing.points}</strong></div>
+            <div>Jugados<strong className="block text-2xl text-white sm:text-3xl">{standing.played}</strong></div>
             <div className="col-span-full flex items-center gap-3 min-[440px]:col-span-1 min-[440px]:block">Racha
-              <div className="flex min-h-8 items-center gap-1">{recent.map((m) => <Dot key={m.id} date={gameDate(m.date)} value={matchOutcome(m, appearances.get(m.id), data)} />)}</div>
+              <div className="flex min-h-8 items-center gap-1">{recent.map((m, i) => <Dot key={m.id} date={gameDate(m.date)} value={standing.recentForm[i]} />)}</div>
             </div>
           </div>
-          <p className="text-sm text-(--muted)">{stats.wins} G · {stats.draws} E · {stats.losses} P</p>
+          <p className="text-sm text-(--muted)">{standing.wins} G · {standing.draws} E · {standing.losses} P</p>
         </section>
         {finance && <section className="panel flex flex-col justify-between gap-3 p-4 sm:p-5">
           <div className="flex items-center justify-between"><h2 className="font-bold sm:text-lg">{monthly ? "Mensualidad" : "Pagos"}</h2>
@@ -456,7 +459,7 @@ export function PlayerDetailPage({
           {nextFee && <p className="border-t border-(--border) pt-3 text-sm text-(--muted)">Próxima cuota · {monthTitle(nextFee.monthKey)} · {formatCurrency(nextFee.amount)}</p>}
         </section>}
       </div>
-      {career && standing?.performance ? (
+      {career && standing.performance ? (
         <section className="grid grid-cols-4 items-center gap-x-1 gap-y-4 border-b border-(--border) py-5 text-center text-xs text-(--muted) md:grid-cols-[2fr_repeat(4,1fr)_1.4fr] md:text-sm">
           <div className="col-span-2 text-left md:col-span-1">
             <h2 className="text-base font-bold text-white">Trayectoria</h2>

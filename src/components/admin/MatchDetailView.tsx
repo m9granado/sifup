@@ -1,6 +1,7 @@
 "use client";
 
 import { CallUp } from "./CallUp";
+import { matchOutcome } from "./MatchForm";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -13,7 +14,7 @@ import { waitlistCapacityLabel } from "@/lib/match-detail-ux";
 import { monthKey, weekLabel } from "@/lib/sifup-date";
 import { LOSS_POINTS, MATCH_TEAM_COLOR_CLASSES, MATCH_TEAM_DEFAULT_COLORS, PER_MATCH_AMOUNT, ROYAL_GAME_TIME_LIMIT_MIN, ROYAL_GOAL_DIFF_TO_WIN, TEAM_NAME, WIN_POINTS, squadTargetFor } from "@/lib/sifup-constants";
 import { playersForLineup, rolesFor, roleLabel, comparePositions, handicapFor, lineupRole, applyBalancedRoyalTeams, buildStandingsMap, rankingMatches, standingForMatchRow, type PlayerStanding } from "@/lib/standings";
-import { adjacentMatches, findPlayerByAlias, formatCurrency, isMonthlyMatchRow, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, newId, newPlayerId, playerForMatchRow, replaceMatchPlayers, prioritizedRows, skipsOfficial, rosterCloseProposal, rosterWaitlistRows, sortByWhatsappOrder, sortRowsMonthlyFirst, summarizeMatch, upsertMatch, upsertPlayer, upsertResult, whatsappOrderFor, type RosterCloseChoice, type RosterCloseProposal, type RosterCloseResult } from "@/lib/store";
+import { adjacentMatches, confirmedCountsByPlayer, formatCurrency, isMonthlyMatchRow, isPlayerMonthlyForMonth, matchRowBelongsToPlayer, newId, newPlayerId, playerForMatchRow, replaceMatchPlayers, prioritizedRows, skipsOfficial, rosterCloseProposal, rosterWaitlistRows, sortByWhatsappOrder, sortRowsMonthlyFirst, summarizeMatch, upsertMatch, upsertPlayer, upsertResult, whatsappOrderFor, type RosterCloseChoice, type RosterCloseProposal, type RosterCloseResult } from "@/lib/store";
 import { downloadTeamsChallengeImage, type FormResult } from "@/lib/teams-image";
 import { matchSummaryMessage, royalTeamsMessage, teamsMessage } from "@/lib/whatsapp";
 import { positions } from "@/lib/types";
@@ -315,7 +316,7 @@ function UnifiedRosterRow({
 function UnifiedMatchRoster({
   rows,
   players,
-  allMatchPlayers,
+  playedCounts,
   standings,
   match,
   monthlyPayments,
@@ -330,7 +331,7 @@ function UnifiedMatchRoster({
 }: {
   rows: MatchPlayer[];
   players: Player[];
-  allMatchPlayers: MatchPlayer[];
+  playedCounts: Map<string, number>;
   standings: Map<string, PlayerStanding>;
   match: Match;
   monthlyPayments: MonthlyPayment[];
@@ -391,8 +392,8 @@ function UnifiedMatchRoster({
       })
       .map((player): UnansweredPlayerItem => {
         const existingRow = rows.find((r) => matchRowBelongsToPlayer(r, player, players));
-        const totalPlayed = allMatchPlayers.filter((r) => matchRowBelongsToPlayer(r, player, players) && r.attendanceStatus === "confirmed").length;
-        const standing = standingForMatchRow({ playerId: player.id, name: player.name }, players, standings);
+        const totalPlayed = playedCounts.get(player.id) ?? 0;
+        const standing = standings.get(player.id);
         const isMonthly = isPlayerMonthlyForMonth(player.id, match.monthKey, players, monthlyPayments);
         const priorityScore = (isMonthly ? 100 : 0) + (totalPlayed * 10) + (standing?.points ?? 0);
         return {
@@ -405,57 +406,48 @@ function UnifiedMatchRoster({
         };
       })
       .sort((a, b) => b.priorityScore - a.priorityScore || b.totalPlayed - a.totalPlayed || a.player.name.localeCompare(b.player.name));
-  }, [players, rows, allMatchPlayers, standings, match.monthKey, monthlyPayments]);
+  }, [players, rows, playedCounts, standings, match.monthKey, monthlyPayments]);
 
   const confirmedCount = confirmedRows.length;
   const missing = Math.max(squadTarget - confirmedCount, 0);
 
 
-  const sortedConfirmed = useMemo(() => {
+  const [sortedConfirmed, sortedOut, sortedWaitlist] = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const list = confirmedRows.filter((r) => {
-      if (!query) return true;
-      const p = playerForMatchRow(r, players);
-      return r.name.toLowerCase().includes(query) || (p?.nickname?.toLowerCase().includes(query) ?? false);
-    });
+    const direction = sort.direction === "asc" ? 1 : -1;
 
-    if (sort.key === "order") {
-      return [...list].sort((a, b) => {
-        const keeperOrder = Number(!!playerForMatchRow(b, players)?.isGoalkeeper) - Number(!!playerForMatchRow(a, players)?.isGoalkeeper);
-        if (keeperOrder) return keeperOrder;
-        const monthlyA = isMonthlyMatchRow(a, players, match.monthKey, monthlyPayments) ? 0 : 1;
-        const monthlyB = isMonthlyMatchRow(b, players, match.monthKey, monthlyPayments) ? 0 : 1;
-        if (monthlyA !== monthlyB) return (sort.direction === "asc" ? 1 : -1) * (monthlyA - monthlyB);
-        const orderA = confirmedOrderMap.get(a.id) ?? 999;
-        const orderB = confirmedOrderMap.get(b.id) ?? 999;
-        return (sort.direction === "asc" ? 1 : -1) * (orderA - orderB || a.name.localeCompare(b.name));
+    function sortRows(source: MatchPlayer[], confirmed = false) {
+      const list = source.filter(row => !query || row.name.toLowerCase().includes(query)
+        || playerForMatchRow(row, players)?.nickname.toLowerCase().includes(query));
+
+      return list.sort((left, right) => {
+        if (sort.key === "order") {
+          if (!confirmed) return direction * (whatsappOrderFor(left) - whatsappOrderFor(right) || left.name.localeCompare(right.name));
+          const keeperOrder = Number(!!playerForMatchRow(right, players)?.isGoalkeeper) - Number(!!playerForMatchRow(left, players)?.isGoalkeeper);
+          if (keeperOrder) return keeperOrder;
+          const monthly = (row: MatchPlayer) => Number(isMonthlyMatchRow(row, players, match.monthKey, monthlyPayments));
+          const order = (row: MatchPlayer) => confirmedOrderMap.get(row.id) ?? 999;
+          return direction * (monthly(right) - monthly(left) || order(left) - order(right) || left.name.localeCompare(right.name));
+        }
+
+        if (sort.key === "position") return comparePositions(playerForMatchRow(left, players), playerForMatchRow(right, players), standings);
+        const leftStanding = standingForMatchRow(left, players, standings);
+        const rightStanding = standingForMatchRow(right, players, standings);
+        const value = (row: MatchPlayer, standing?: PlayerStanding) => {
+          if (sort.key === "name") return playerForMatchRow(row, players)?.name ?? row.name;
+          if (sort.key === "team") return confirmed ? row.team : "";
+          if (sort.key === "rank") return standing?.rank ?? Infinity;
+          return standing?.[sort.key as "points" | "played" | "wins" | "draws" | "losses"] ?? -1;
+        };
+        const a = value(left, leftStanding);
+        const b = value(right, rightStanding);
+        const comparison = typeof a === "string" && typeof b === "string" ? a.localeCompare(b, "es") : Number(a) - Number(b);
+        return direction * comparison || (leftStanding?.rank ?? Infinity) - (rightStanding?.rank ?? Infinity);
       });
     }
 
-    return [...list].sort((left, right) => {
-      const leftPlayer = playerForMatchRow(left, players);
-      const rightPlayer = playerForMatchRow(right, players);
-      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer, standings);
-      const leftStanding = standingForMatchRow(left, players, standings);
-      const rightStanding = standingForMatchRow(right, players, standings);
-
-      const value = (row: MatchPlayer, player: Player | undefined, standing: PlayerStanding | undefined) => {
-        if (sort.key === "name") return player?.name ?? row.name;
-        if (sort.key === "team") return row.team;
-        if (sort.key === "rank") return standing?.rank ?? Number.POSITIVE_INFINITY;
-        return standing?.[sort.key as "points" | "played" | "wins" | "draws" | "losses"] ?? -1;
-      };
-
-      const leftVal = value(left, leftPlayer, leftStanding);
-      const rightVal = value(right, rightPlayer, rightStanding);
-      const comparison = typeof leftVal === "string" && typeof rightVal === "string"
-        ? leftVal.localeCompare(rightVal, "es")
-        : Number(leftVal) - Number(rightVal);
-
-      if (comparison !== 0) return sort.direction === "asc" ? comparison : -comparison;
-      return (leftStanding?.rank ?? Number.POSITIVE_INFINITY) - (rightStanding?.rank ?? Number.POSITIVE_INFINITY);
-    });
-  }, [confirmedRows, confirmedOrderMap, players, standings, sort, search, match.monthKey, monthlyPayments]);
+    return [sortRows(confirmedRows, true), sortRows(outRows), sortRows(waitlistRows)];
+  }, [confirmedRows, outRows, waitlistRows, confirmedOrderMap, players, standings, sort, search, match.monthKey, monthlyPayments]);
 
   const sortedUnanswered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -498,80 +490,6 @@ function UnifiedMatchRoster({
   }, [sortedUnanswered, tab, showAllUnanswered, search, canViewFinances]);
 
   const occasionalCount = canViewFinances ? sortedUnanswered.filter((item) => !item.isMonthly && item.totalPlayed === 0).length : 0;
-
-  const sortedOut = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    const list = outRows.filter((r) => {
-      if (!query) return true;
-      const p = playerForMatchRow(r, players);
-      return r.name.toLowerCase().includes(query) || (p?.nickname?.toLowerCase().includes(query) ?? false);
-    });
-
-    if (sort.key === "order") {
-      return [...list].sort((a, b) => (sort.direction === "asc" ? 1 : -1) * (whatsappOrderFor(a) - whatsappOrderFor(b) || a.name.localeCompare(b.name)));
-    }
-
-    return [...list].sort((left, right) => {
-      const leftPlayer = playerForMatchRow(left, players);
-      const rightPlayer = playerForMatchRow(right, players);
-      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer, standings);
-      const leftStanding = standingForMatchRow(left, players, standings);
-      const rightStanding = standingForMatchRow(right, players, standings);
-
-      const value = (row: MatchPlayer, player: Player | undefined, standing: PlayerStanding | undefined) => {
-        if (sort.key === "name") return player?.name ?? row.name;
-        if (sort.key === "team") return "";
-        if (sort.key === "rank") return standing?.rank ?? Number.POSITIVE_INFINITY;
-        return standing?.[sort.key as "points" | "played" | "wins" | "draws" | "losses"] ?? -1;
-      };
-
-      const leftVal = value(left, leftPlayer, leftStanding);
-      const rightVal = value(right, rightPlayer, rightStanding);
-      const comparison = typeof leftVal === "string" && typeof rightVal === "string"
-        ? leftVal.localeCompare(rightVal, "es")
-        : Number(leftVal) - Number(rightVal);
-
-      if (comparison !== 0) return sort.direction === "asc" ? comparison : -comparison;
-      return (leftStanding?.rank ?? Number.POSITIVE_INFINITY) - (rightStanding?.rank ?? Number.POSITIVE_INFINITY);
-    });
-  }, [outRows, players, standings, sort, search]);
-
-  const sortedWaitlist = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    const list = waitlistRows.filter((r) => {
-      if (!query) return true;
-      const p = playerForMatchRow(r, players);
-      return r.name.toLowerCase().includes(query) || (p?.nickname?.toLowerCase().includes(query) ?? false);
-    });
-
-    if (sort.key === "order") {
-      return [...list].sort((a, b) => (sort.direction === "asc" ? 1 : -1) * (whatsappOrderFor(a) - whatsappOrderFor(b) || a.name.localeCompare(b.name)));
-    }
-
-    return [...list].sort((left, right) => {
-      const leftPlayer = playerForMatchRow(left, players);
-      const rightPlayer = playerForMatchRow(right, players);
-      if (sort.key === "position") return comparePositions(leftPlayer, rightPlayer, standings);
-      const leftStanding = standingForMatchRow(left, players, standings);
-      const rightStanding = standingForMatchRow(right, players, standings);
-
-      const value = (row: MatchPlayer, player: Player | undefined, standing: PlayerStanding | undefined) => {
-        if (sort.key === "name") return player?.name ?? row.name;
-        if (sort.key === "team") return "";
-        if (sort.key === "rank") return standing?.rank ?? Number.POSITIVE_INFINITY;
-        return standing?.[sort.key as "points" | "played" | "wins" | "draws" | "losses"] ?? -1;
-      };
-
-      const leftVal = value(left, leftPlayer, leftStanding);
-      const rightVal = value(right, rightPlayer, rightStanding);
-      const comparison = typeof leftVal === "string" && typeof rightVal === "string"
-        ? leftVal.localeCompare(rightVal, "es")
-        : Number(leftVal) - Number(rightVal);
-
-      if (comparison !== 0) return sort.direction === "asc" ? comparison : -comparison;
-      return (leftStanding?.rank ?? Number.POSITIVE_INFINITY) - (rightStanding?.rank ?? Number.POSITIVE_INFINITY);
-    });
-  }, [waitlistRows, players, standings, sort, search]);
 
   const toggleSort = (key: MatchPlayerSortKey) => {
     setSort((current) => ({
@@ -1036,13 +954,13 @@ function AddPlayerModal({
 function AssociatePlayerModal({
   row,
   candidates,
-  matchPlayers,
+  playedCounts,
   onClose,
   onAssociate,
 }: {
   row?: MatchPlayer;
   candidates: Player[];
-  matchPlayers: MatchPlayer[];
+  playedCounts: Map<string, number>;
   onClose: () => void;
   onAssociate: (player: Player) => void;
 }) {
@@ -1050,10 +968,6 @@ function AssociatePlayerModal({
   if (!row) return null;
   const normalizedQuery = query.trim().toLocaleLowerCase("es-CL");
   const filtered = candidates.filter((player) => !normalizedQuery || `${player.name} ${player.nickname}`.toLocaleLowerCase("es-CL").includes(normalizedQuery));
-  const playedMatches = (player: Player) => matchPlayers.filter((item) =>
-    item.attendanceStatus === "confirmed" &&
-    (item.playerId === player.id || findPlayerByAlias(candidates, item.name)?.id === player.id),
-  ).length;
 
   return (
     <Modal title={`Asociar ${row.name}`} onClose={onClose}>
@@ -1063,7 +977,7 @@ function AssociatePlayerModal({
         <div className="max-h-[45vh] space-y-1 overflow-auto overscroll-contain rounded-md">
           {filtered.map((player) => (
             <button key={player.id} type="button" onClick={() => onAssociate(player)} className="flex w-full items-center justify-between gap-3 rounded-md border border-(--border) px-3 py-3 text-left transition active:bg-white/[0.10] hover:bg-white/[0.06]">
-              <span className="min-w-0"><span className="block truncate font-bold text-white">{player.name}</span><span className="block truncate text-xs text-(--muted)">{player.nickname || "Sin apodo"} · {playedMatches(player)} PJ</span></span>
+              <span className="min-w-0"><span className="block truncate font-bold text-white">{player.name}</span><span className="block truncate text-xs text-(--muted)">{player.nickname || "Sin apodo"} · {playedCounts.get(player.id) ?? 0} PJ</span></span>
               <span className="shrink-0 text-xs font-bold text-(--cyan)">Asociar</span>
             </button>
           ))}
@@ -1188,23 +1102,6 @@ function matchImageDateLabel(match: Match) {
   return `${weekday} ${parsed.getDate()} de ${month.toLowerCase()} · ${timeFormatted} h`;
 }
 
-function playerFormForImage(row: MatchPlayer, data: SifupData): FormResult[] {
-  const player = playerForMatchRow(row, data.players);
-  const playerId = player?.id ?? row.playerId;
-  const playerName = player?.name ?? row.name;
-  const recentMatches = rankingMatches(data.matches, data.results, data.matchTeams);
-  return recentMatches.map((match) => {
-    const mp = data.matchPlayers.find(
-      (item) => item.matchId === match.id && (item.playerId === playerId || item.name === playerName) && item.attendanceStatus === "confirmed",
-    );
-    if (!mp || mp.team === "none") return "none";
-    const result = data.results.find((r) => r.matchId === match.id);
-    if (!result) return "none";
-    if (result.winner === "draw") return "draw";
-    return result.winner === mp.team ? "win" : "loss";
-  });
-}
-
 function TeamsMatchupCard({ match, rows, data, standings }: { match: Match; rows: MatchPlayer[]; data: SifupData; standings: Map<string, PlayerStanding> }) {
   const players = playersForLineup(rows, data.players, standings, 2);
   const [isExporting, setIsExporting] = useState(false);
@@ -1215,6 +1112,17 @@ function TeamsMatchupCard({ match, rows, data, standings }: { match: Match; rows
   const teamB = rows.filter((row) => row.team === "B" && row.attendanceStatus === "confirmed").sort(byPosition);
   const pointsA = teamRankingTotal(rows, players, standings, "A");
   const pointsB = teamRankingTotal(rows, players, standings, "B");
+  const recent = useMemo(() => rankingMatches(data.matches, data.results, data.matchTeams), [data]);
+
+  function formFor(row: MatchPlayer) {
+    const standing = standingForMatchRow(row, players, standings);
+    if (standing) return standing.recentForm;
+    return recent.map(match => {
+      const guest = data.matchPlayers.find(item => item.matchId === match.id && item.attendanceStatus === "confirmed"
+        && (row.playerId ? item.playerId === row.playerId : !item.playerId && item.name === row.name));
+      return matchOutcome(match, guest, data);
+    });
+  }
 
   function imagePlayer(row: MatchPlayer) {
     const player = playerForMatchRow(row, players);
@@ -1222,7 +1130,7 @@ function TeamsMatchupCard({ match, rows, data, standings }: { match: Match; rows
       name: player?.name ?? row.name,
       position: lineupRole(player),
       points: standingForMatchRow(row, players, standings)?.points ?? 0,
-      form: playerFormForImage(row, data),
+      form: formFor(row),
     } as const;
   }
 
@@ -1257,11 +1165,11 @@ function TeamsMatchupCard({ match, rows, data, standings }: { match: Match; rows
         </Button>
       </div>
       <div className="grid gap-4 lg:grid-cols-[1fr_auto_1fr] lg:items-stretch">
-        <TeamMatchupPanel accentVar="--red" name="Equipo Rojo" count={teamA.length} points={pointsA} rows={teamA} players={players} standings={standings} data={data} />
+        <TeamMatchupPanel accentVar="--red" name="Equipo Rojo" count={teamA.length} points={pointsA} rows={teamA} players={players} standings={standings} formFor={formFor} />
         <div className="flex items-center justify-center">
           <span className="rounded-full border border-white/15 bg-white/[0.08] px-4 py-2 text-sm font-black text-white">VS</span>
         </div>
-        <TeamMatchupPanel accentVar="--gold" name="Equipo Amarillo" count={teamB.length} points={pointsB} rows={teamB} players={players} standings={standings} data={data} />
+        <TeamMatchupPanel accentVar="--gold" name="Equipo Amarillo" count={teamB.length} points={pointsB} rows={teamB} players={players} standings={standings} formFor={formFor} />
       </div>
     </Card>
   );
@@ -1275,7 +1183,7 @@ function TeamMatchupPanel({
   rows,
   players,
   standings,
-  data,
+  formFor,
 }: {
   accentVar: "--red" | "--gold";
   name: string;
@@ -1284,7 +1192,7 @@ function TeamMatchupPanel({
   rows: MatchPlayer[];
   players: Player[];
   standings: Map<string, PlayerStanding>;
-  data: SifupData;
+  formFor: (row: MatchPlayer) => FormResult[];
 }) {
   const borderClass = accentVar === "--red" ? "border-(--red)/35" : "border-(--gold)/45";
   const bgClass = accentVar === "--red" ? "bg-(--red)/10" : "bg-(--gold)/10";
@@ -1300,7 +1208,7 @@ function TeamMatchupPanel({
       <div className={`mt-4 space-y-2.5 border-t pt-3 ${dividerClass}`}>
         {rows.map((row) => {
           const player = playerForMatchRow(row, players);
-          const form = playerFormForImage(row, data);
+          const form = formFor(row);
           return (
             <div key={row.id} className="flex items-center justify-between gap-2">
               <span className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -1842,6 +1750,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
   const closeReturnFocusRef = useRef<HTMLDivElement>(null);
   const closeRouter = useRouter();
   const standings = useMemo(() => buildStandingsMap(data, match), [data, match]);
+  const playedCounts = useMemo(() => confirmedCountsByPlayer(data.matchPlayers, data.players), [data.matchPlayers, data.players]);
 
   const [prevRowsKey, setPrevRowsKey] = useState({ initialData, id });
   if (prevRowsKey.initialData !== initialData || prevRowsKey.id !== id) {
@@ -2459,7 +2368,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
           <UnifiedMatchRoster
             rows={rows}
             players={data.players}
-            allMatchPlayers={data.matchPlayers}
+            playedCounts={playedCounts}
             standings={standings}
             match={currentMatch}
             monthlyPayments={data.monthlyPayments}
@@ -2513,7 +2422,7 @@ export function MatchDetailPage({ id, initialData }: { id: string } & InitialDat
         <AssociatePlayerModal
           row={rows.find((item) => item.id === associatingRowId)}
           candidates={data.players}
-          matchPlayers={data.matchPlayers}
+          playedCounts={playedCounts}
           onClose={() => setAssociatingRowId(null)}
           onAssociate={associatePlayer}
         />

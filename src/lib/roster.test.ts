@@ -187,6 +187,34 @@ function loadCloseModule(file: string, dependencies: Record<string, unknown>, ex
   return loaded.exports;
 }
 
+test("las vistas consultan mensualidades solo para prioridad o pagos y la caja solo para pagos", async () => {
+  const tables: string[] = [];
+  const sql = ([query]: TemplateStringsArray) => {
+    tables.push(query.match(/from (\w+)/)![1]);
+    return [];
+  };
+  const repository = loadCloseModule("./repository.ts", {
+    "./db": { getSql: () => sql, hasDatabaseUrl: () => true },
+    "./mock-data": fixtureRequire("./mock-data.ts"),
+  }) as typeof import("./repository");
+  const permissions: string[] = [];
+  const client = loadCloseModule("./client-sifup-data.ts", {
+    "./auth": { getCurrentUser: () => ({ role: "member", permissions }) },
+    "./repository": repository,
+    "./permissions": fixtureRequire("./permissions.ts"),
+    "./sifup-projection": fixtureRequire("./sifup-projection.ts"),
+  }) as typeof import("./client-sifup-data");
+  const shared = ["matches", "players", "match_players", "match_results", "match_teams", "match_games"];
+  await client.getClientSifupData();
+  assert.deepEqual(tables.splice(0), shared);
+  permissions.push("matches");
+  await client.getClientSifupData();
+  assert.deepEqual(tables.splice(0), [...shared, "monthly_payments"]);
+  permissions[0] = "payments";
+  await client.getClientSifupData();
+  assert.deepEqual(tables.splice(0), [...shared, "monthly_payments", "club_finances", "club_expenses", "court_payments"]);
+});
+
 test("acciones propagan capacidad de pagos y no devuelven datos financieros a matches", async () => {
   const writes: unknown[][] = [];
   let finance = false;

@@ -875,6 +875,24 @@ test('a stored match.monthKey desynced from match.date is normalized from date e
   assert.equal(rowInSummary.effectivePaymentPlan, 'monthly');
 });
 
+test('setMonthlyRoster respects linked IDs before matching names or aliases when cancelling balances', async () => {
+  const { data, service, repository, matchId } = fixture();
+  const row = { matchId, name: 'Mensual Test', attendanceStatus: 'confirmed', amountDue: 5000, amountPaid: 0, note: '' };
+  data.players[0].nickname = 'Mensual, Nico';
+  data.players[1].nickname = 'Nico';
+  data.matchPlayers = [
+    { ...row, id: 'other', playerId: 'guest' },
+    { ...row, id: 'own', playerId: 'monthly', name: 'Nombre anterior' },
+    { ...row, id: 'alias', name: 'Mensual' },
+    { ...row, id: 'shared', name: 'Nico' },
+    { ...row, id: 'partial', name: 'Mensu' },
+  ];
+  let changed;
+  repository.applyRosterChange = async ({ rowUpdates }) => { changed = rowUpdates.map(item => item.id); };
+  await service.setMonthlyRoster({ playerId: 'monthly', monthKey: '2026-10', monthly: true, cancelGalletas: true });
+  assert.deepEqual(changed, ['own', 'alias']);
+});
+
 test('setMonthlyRoster and registerMonthlyPayment reject a malformed monthKey (wrong separator or out-of-range month) instead of writing', async () => {
   const { data, service } = fixture();
   await assert.rejects(() => service.setMonthlyRoster({ name: 'Galleta Test', monthly: true, monthKey: '2026/10' }));

@@ -1,6 +1,7 @@
 import type { Match, MatchPlayer, MatchResult, MonthlyPayment, Player, SifupData } from "./types";
 import { MONTHLY_AMOUNT, PER_MATCH_AMOUNT, squadTargetFor } from "./sifup-constants";
 import { currentMonthKey } from "./sifup-date";
+import { upcomingDashboardMatch } from "./dashboard-match-time";
 import { cleanPlayerName } from "./parser";
 
 export { currentMonthKey };
@@ -41,6 +42,16 @@ export function playerForMatchRow(row: Pick<MatchPlayer, "playerId" | "name">, p
 
 export function matchRowBelongsToPlayer(row: Pick<MatchPlayer, "playerId" | "name">, player: Player, players: Player[]): boolean {
   return row.playerId === player.id || playerForMatchRow(row, players)?.id === player.id;
+}
+
+export function confirmedCountsByPlayer(rows: MatchPlayer[], players: Player[]) {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    if (row.attendanceStatus !== "confirmed") continue;
+    const player = playerForMatchRow(row, players);
+    if (player) counts.set(player.id, (counts.get(player.id) ?? 0) + 1);
+  }
+  return counts;
 }
 
 export function isMonthlyMatchRow(row: Pick<MatchPlayer, "playerId" | "name" | "note">, players: Player[], monthKey: string, monthlyPayments: MonthlyPayment[]): boolean {
@@ -105,14 +116,10 @@ export function newPlayerId(name: string, existingIds: Iterable<string> = []) {
   return `${base}-${suffix}`;
 }
 
-export function nextMatch(matches: Match[]) {
-  matches = matches.filter((match) => match.status !== "suspended");
-  const now = new Date();
-  const upcoming = matches
-    .filter((match) => new Date(`${match.date}T${match.time || "00:00"}`) >= now)
-    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
-  if (upcoming.length > 0) return upcoming[0];
-  return [...matches].sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))[0];
+export function nextMatch(matches: Match[], now = new Date()) {
+  return upcomingDashboardMatch(matches, now) ?? matches
+    .filter(match => match.status !== "suspended")
+    .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))[0];
 }
 
 export function adjacentMatches(matches: Match[], matchId: string) {
@@ -277,12 +284,11 @@ export function summarizeMatch(players: MatchPlayer[]) {
   };
 }
 
+const currency = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 });
+const monthFormatter = new Intl.DateTimeFormat("es-CL", { month: "long", year: "numeric" });
+
 export function formatCurrency(value: number) {
-  return new Intl.NumberFormat("es-CL", {
-    style: "currency",
-    currency: "CLP",
-    maximumFractionDigits: 0,
-  }).format(value);
+  return currency.format(value);
 }
 
 export function shiftMonthKey(key: string, delta: number) {
@@ -293,7 +299,7 @@ export function shiftMonthKey(key: string, delta: number) {
 
 export function monthLabel(key: string) {
   const value = new Date(`${key}-10T12:00:00`);
-  return new Intl.DateTimeFormat("es-CL", { month: "long", year: "numeric" }).format(value);
+  return monthFormatter.format(value);
 }
 
 export function paymentDueLabel(key: string) {
@@ -334,6 +340,18 @@ export type RosterChangePlan = {
 };
 
 const MONTHLY_NOTE = /\s*mensualidad\s*/i;
+
+export function rosterPlanFor(data: SifupData, player: Player, monthKey: string, monthly: boolean, cancelGalletas = true) {
+  const payment = data.monthlyPayments.find(item => item.playerId === player.id && item.monthKey === monthKey);
+  const playerRows = !monthly && !payment ? [] : data.matchPlayers.filter(row => {
+    if (row.playerId != null) return row.playerId === player.id;
+    // Una fila sin ficha solo puede cambiar de cobro si su alias es inequívoco.
+    if (!row.name.trim() || !findPlayerByAlias([player], row.name)) return false;
+    return !data.players.some(other => other.id !== player.id && findPlayerByAlias([other], row.name));
+  });
+  const plan = planRosterChange({ playerRows, matches: data.matches, monthKey, monthly, payment, cancelGalletas });
+  return { payment, plan };
+}
 
 // Cobros de un jugador al cambiar su condicion mensual/galleta en un mes.
 // `playerRows` son solo las filas del jugador; se filtran por mes y se ignoran las "out".

@@ -5,7 +5,7 @@ import { PrivateBalancePanel } from "./PrivateBalancePanel";
 import type { TeamRule } from "@/lib/private-balance";
 import { usePermission } from "./AuthMode";
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Save, Shield, Sparkles } from "lucide-react";
 import { Modal, PlayerEditorForm, HandicapComparison, HandicapStars, starsText, Button, Card, NewMatchTeamSuggestion, PageTitle, RoyalTeamRoster, useSifupData, type InitialDataProps } from "./ui";
@@ -28,12 +28,12 @@ export function TeamsPage({ id, initialData, initialRules }: { id: string; initi
   const canEditPlayers = usePermission("players");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [playerError, setPlayerError] = useState("");
+  const standings = useMemo(() => buildStandingsMap(data, match), [data, match]);
 
   if (!match) return <PageTitle title="Partido no encontrado" description="No existe en la base de datos." />;
   const currentMatch = match;
   const canAssign = canMatches && currentMatch.status === "roster_locked";
 
-  const standings = buildStandingsMap(data, currentMatch);
   const lineup = playersForLineup(rows, data.players, standings, currentMatch.matchFormat === "rey_de_la_cancha" ? 3 : 2);
 
   const assigned = new Map<string, string>();

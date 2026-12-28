@@ -28,12 +28,13 @@ function sqlFor(client) {
 }
 const sql = sqlFor(db);
 const file = path.join(root, 'src/lib/repository.ts');
+const requireLib = createRequire(file);
 const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const repositoryModule = { exports: {} };
 vm.runInThisContext(`(function(require,module,exports){${compiled}\n})`, { filename: file })((name) => {
   if (name === 'server-only') return {};
   if (name === './db') return { getSql: () => sql, hasDatabaseUrl: () => true };
-  return require(path.resolve(root, 'src/lib', name));
+  return requireLib(name);
 }, repositoryModule, repositoryModule.exports);
 const repo = repositoryModule.exports;
 
@@ -110,7 +111,7 @@ const service = loadTs('src/lib/court-payment-service.ts', (name) => {
   if (name === 'server-only') return {};
   if (name === './sifup-service') return { revalidateSifupViews() {} };
   if (name === './repository') return repo;
-  return require(path.resolve(root, 'src/lib', name));
+  return requireLib(name);
 });
 const permissionChecks = [];
 let deniedPermission;

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Pencil, WalletCards } from "lucide-react";
 import { ClubCashCard } from "./ClubCashCard";
 import { usePermission } from "./AuthMode";
@@ -70,13 +70,13 @@ export function PaymentsPage({ initialData }: InitialDataProps) {
       return playerA.localeCompare(playerB);
     });
   const perMatchPending = data.matchPlayers.filter((row) => row.amountDue > row.amountPaid);
-  const cash = clubCashSnapshot(data, cutoff);
+  const cash = useMemo(() => clubCashSnapshot(data, cutoff), [data, cutoff]);
   const court = courtFinanceSummary(data, month);
   const matchMonth = (row: MatchPlayer) => data.matches.find(match => match.id === row.matchId)?.date.slice(0, 7);
   const pending = pendingPayments(currentMonthlyPayments, perMatchPending.filter(row => matchMonth(row) === month));
   const historicalPending = perMatchPending.filter(row => (matchMonth(row) ?? month) < month).reduce((sum,row) => sum + row.amountDue - row.amountPaid, 0);
   const expenses = [...data.clubExpenses].sort((a, b) => b.expenseDate.localeCompare(a.expenseDate) || a.label.localeCompare(b.label));
-  const financeSummary = clubCashYear(data, planYear, cutoff);
+  const financeSummary = useMemo(() => clubCashYear(cash, planYear), [cash, planYear]);
 
   function markPaid(row: MatchPlayer) {
     const updated = { ...row, paymentStatus: "paid" as const, amountPaid: row.amountDue, updatedAt: new Date().toISOString() };
@@ -164,7 +164,7 @@ export function PaymentsPage({ initialData }: InitialDataProps) {
       />
       {!isAdmin ? <AdminOnlyNotice label="Vista publica: el marcado de pagos queda reservado para admin." /> : null}
       {error ? <p className="mb-4 rounded-md bg-(--gold)/15 px-3 py-2 text-sm font-bold text-(--gold)">{error}</p> : null}
-      <ClubCashCard data={data} cutoff={cutoff} />
+      <ClubCashCard cash={cash} />
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Recibido fechado del mes" value={formatCurrency(cash.periodReceived)} />
         <Stat label="Desembolsado del mes" value={formatCurrency(cash.periodDisbursed)} />
